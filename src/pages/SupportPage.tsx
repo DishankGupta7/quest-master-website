@@ -1,107 +1,202 @@
 
+import { useState, type FormEvent } from "react";
 import {
-  MessageCircle,
   Mail,
   HelpCircle,
-  ExternalLink,
-  MessageSquare
+  MessageSquare,
+  Ticket,
+  Send,
+  CheckCircle,
+  AlertCircle
 } from "lucide-react";
 import { Card, SectionHeading, Button } from "../components/UI";
-
-const supportOptions = [
-  {
-    title: "Discord Community",
-    description: "Join the Discord community for help and announcements.",
-    icon: MessageCircle,
-    action: "Join Discord",
-    link: "https://discord.com"
-  },
-  {
-    title: "Contact Support",
-    description: "Get help with questions or technical issues.",
-    icon: Mail,
-    action: "Contact Us",
-    link: "mailto:support@example.com"
-  },
-  {
-    title: "Suggestions",
-    description: "Share ideas that could improve Quest Master.",
-    icon: MessageSquare,
-    action: "Share Ideas",
-    link: "https://discord.com"
-  }
-];
+import { api } from "../lib/api";
 
 const faqs = [
   {
     question: "What is Quest Master?",
     answer:
-      "Quest Master is a Discord bot project focused on quests, economy, rewards, XP, and community progression."
+      "Quest Master is a Discord bot focused on quests, economy, rewards, XP and community progression."
   },
   {
     question: "How do I view bot commands?",
     answer:
-      "Visit the Commands page to explore the commands currently documented for the project."
+      "Visit the Commands page to explore the documented bot commands."
+  },
+  {
+    question: "How can I contact support?",
+    answer:
+      "Create a support ticket using the form above. Our support team can review your request."
   },
   {
     question: "Can I manage my server using the dashboard?",
     answer:
-      "The dashboard currently provides a frontend preview. Live Discord login and server configuration will be connected later."
-  },
-  {
-    question: "Where can I get help?",
-    answer:
-      "Use the support links above once the official community and support contact details have been configured."
+      "Discord login and live server configuration are being developed."
   }
 ];
 
 export default function SupportPage() {
+  const [subject, setSubject] = useState("");
+  const [category, setCategory] = useState("General");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState("");
+  const [error, setError] = useState("");
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSuccess("");
+    setError("");
+
+    if (subject.trim().length < 4 || message.trim().length < 10) {
+      setError("Subject must be at least 4 characters and message at least 10.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const result = await api.post<{ message: string }>("/api/tickets", {
+        subject: subject.trim(),
+        category,
+        message: message.trim()
+      });
+
+      setSuccess(result.message || "Your ticket has been submitted.");
+      setSubject("");
+      setCategory("General");
+      setMessage("");
+    } catch {
+      setError("Ticket service is not connected yet. Please try again later.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <div className="min-h-screen px-5 py-20">
       <div className="mx-auto max-w-7xl">
         <SectionHeading
           eyebrow="We're here to help"
           title="Quest Master Support"
-          description="Find help, get answers, and share your suggestions."
+          description="Create a support ticket and get help with Quest Master."
         />
 
-        <div className="grid gap-6 md:grid-cols-3">
-          {supportOptions.map((option) => {
-            const Icon = option.icon;
-
-            return (
-              <Card key={option.title} className="flex flex-col">
-                <div className="mb-5 w-fit rounded-xl bg-purple-500/15 p-4 text-purple-300">
-                  <Icon size={27} />
-                </div>
-
-                <h2 className="text-xl font-bold">{option.title}</h2>
-
-                <p className="mt-3 flex-1 text-sm leading-7 text-gray-400">
-                  {option.description}
+        <div className="mx-auto grid max-w-5xl gap-8 lg:grid-cols-5">
+          <Card className="lg:col-span-3">
+            <div className="mb-6 flex items-center gap-3">
+              <div className="rounded-xl bg-purple-500/15 p-3 text-purple-300">
+                <Ticket size={25} />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold">Create a Ticket</h2>
+                <p className="text-sm text-gray-400">
+                  Tell us how we can help.
                 </p>
+              </div>
+            </div>
 
-                <a
-                  href={option.link}
-                  target={option.link.startsWith("mailto:") ? undefined : "_blank"}
-                  rel="noreferrer"
-                  className="mt-6"
+            <form onSubmit={handleSubmit} className="space-y-5">
+              <div>
+                <label className="mb-2 block text-sm font-semibold">
+                  Subject
+                </label>
+                <input
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="What do you need help with?"
+                  maxLength={100}
+                  required
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none focus:border-purple-400"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-semibold">
+                  Category
+                </label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#171020] px-4 py-3 text-white outline-none focus:border-purple-400"
                 >
-                  <Button className="w-full">
-                    {option.action}
-                    <ExternalLink size={16} />
-                  </Button>
-                </a>
-              </Card>
-            );
-          })}
+                  <option>General</option>
+                  <option>Technical Issue</option>
+                  <option>Bug Report</option>
+                  <option>Account Help</option>
+                  <option>Other</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-semibold">
+                  Message
+                </label>
+                <textarea
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Explain your issue in detail..."
+                  rows={6}
+                  maxLength={3000}
+                  required
+                  className="w-full resize-y rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none focus:border-purple-400"
+                />
+                <p className="mt-1 text-right text-xs text-gray-500">
+                  {message.length}/3000
+                </p>
+              </div>
+
+              {success && (
+                <div className="flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-300">
+                  <CheckCircle size={18} />
+                  {success}
+                </div>
+              )}
+
+              {error && (
+                <div className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-300">
+                  <AlertCircle size={18} />
+                  {error}
+                </div>
+              )}
+
+              <Button type="submit" loading={loading} className="w-full">
+                <Send size={17} />
+                Submit Ticket
+              </Button>
+            </form>
+          </Card>
+
+          <div className="space-y-5 lg:col-span-2">
+            <Card>
+              <div className="mb-4 w-fit rounded-xl bg-purple-500/15 p-3 text-purple-300">
+                <MessageSquare size={24} />
+              </div>
+              <h2 className="text-lg font-bold">Support Tickets</h2>
+              <p className="mt-2 text-sm leading-7 text-gray-400">
+                Submit your issue through the form. Ticket tracking and replies
+                will be connected through the backend.
+              </p>
+            </Card>
+
+            <Card>
+              <div className="mb-4 w-fit rounded-xl bg-yellow-400/10 p-3 text-yellow-300">
+                <Mail size={24} />
+              </div>
+              <h2 className="text-lg font-bold">Need Help?</h2>
+              <p className="mt-2 text-sm leading-7 text-gray-400">
+                Include clear details about your issue so the support team can
+                understand it.
+              </p>
+            </Card>
+          </div>
         </div>
 
         <section className="mx-auto mt-20 max-w-3xl">
           <SectionHeading
             eyebrow="FAQ"
             title="Frequently Asked Questions"
-            description="Quick answers to common questions about Quest Master."
+            description="Quick answers to common questions."
           />
 
           <div className="space-y-4">
@@ -127,4 +222,3 @@ export default function SupportPage() {
     </div>
   );
 }
-
