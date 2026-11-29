@@ -13,7 +13,7 @@ import SupportPage from "./pages/SupportPage";
 
 function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename="/quest-master-website">
       <div className="min-h-screen bg-midnight text-white">
         <Navbar />
 
@@ -35,4 +35,3 @@ function App() {
 }
 
 export default App;
-
