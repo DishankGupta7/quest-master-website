@@ -1,5 +1,5 @@
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3001";
+const API_URL = import.meta.env.VITE_API_URL || "https://quest-master-website.onrender.com";
 
 export class ApiError extends Error {
   status: number;
@@ -26,10 +26,7 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     const message = await response.text();
-    throw new ApiError(
-      message || "Something went wrong.",
-      response.status
-    );
+    throw new ApiError(message || "Something went wrong.", response.status);
   }
 
   if (response.status === 204) {
@@ -40,8 +37,7 @@ export async function apiRequest<T>(
 }
 
 export const api = {
-  get: <T>(endpoint: string) =>
-    apiRequest<T>(endpoint),
+  get: <T>(endpoint: string) => apiRequest<T>(endpoint),
 
   post: <T>(endpoint: string, data?: unknown) =>
     apiRequest<T>(endpoint, {
@@ -60,4 +56,3 @@ export const api = {
       method: "DELETE"
     })
 };
-
