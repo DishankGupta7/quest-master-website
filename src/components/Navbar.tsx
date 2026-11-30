@@ -47,12 +47,20 @@ export default function Navbar() {
           ))}
         </div>
 
-        <Link
-          to="/dashboard"
-          className="hidden rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold transition hover:bg-purple-500 md:block"
-        >
-          Dashboard
-        </Link>
+        <div className="hidden items-center gap-3 md:flex">
+          <Link
+            to="/login"
+            className="rounded-xl border border-purple-500/50 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-purple-600/20"
+          >
+            Login
+          </Link>
+          <Link
+            to="/dashboard"
+            className="rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold transition hover:bg-purple-500"
+          >
+            Dashboard
+          </Link>
+        </div>
 
         <button
           onClick={() => setMenuOpen(!menuOpen)}
@@ -80,6 +88,15 @@ export default function Navbar() {
                 {link.name}
               </NavLink>
             ))}
+
+            <Link
+              to="/login"
+              onClick={() => setMenuOpen(false)}
+              className="rounded-lg border border-purple-500/50 px-4 py-3 text-center font-bold"
+            >
+              Login
+            </Link>
+
             <Link
               to="/dashboard"
               onClick={() => setMenuOpen(false)}
@@ -93,4 +110,3 @@ export default function Navbar() {
     </header>
   );
 }
-
