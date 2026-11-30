@@ -58,6 +58,7 @@ app.use(
   })
 );
 
+// Home
 app.get("/", (_req, res) => {
   res.json({
     name: "Quest Master API",
@@ -66,6 +67,7 @@ app.get("/", (_req, res) => {
   });
 });
 
+// Health check
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "healthy",
@@ -73,6 +75,7 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+// Safe configuration check
 app.get("/api/health/config", (_req, res) => {
   res.json({
     hasSupabaseUrl: Boolean(process.env.SUPABASE_URL),
@@ -189,22 +192,30 @@ app.get("/auth/discord/callback", async (req, res) => {
     };
 
     if (discordUser.id !== ADMIN_DISCORD_ID) {
-      (req.session as any).isAdmin = false;
       return res.status(403).send("This Discord account is not an admin.");
     }
 
-    (req.session as any).isAdmin = true;
-    (req.session as any).discordId = discordUser.id;
-    (req.session as any).discordUsername = discordUser.username;
-
-    req.session.cookie.maxAge = 24 * 60 * 60 * 1000;
-
-    req.session.save((error) => {
+    // Regenerate session after successful authentication
+    req.session.regenerate((error) => {
       if (error) {
-        return res.status(500).send("Could not save admin session.");
+        return res.status(500).send("Could not create admin session.");
       }
 
-      return res.send("Discord login successful! You are the Quest Master admin.");
+      (req.session as any).isAdmin = true;
+      (req.session as any).discordId = discordUser.id;
+      (req.session as any).discordUsername = discordUser.username;
+
+      req.session.cookie.maxAge = 24 * 60 * 60 * 1000;
+
+      req.session.save((saveError) => {
+        if (saveError) {
+          return res.status(500).send("Could not save admin session.");
+        }
+
+        return res.send(
+          "Discord login successful! You are the Quest Master admin."
+        );
+      });
     });
   } catch (error) {
     console.error("Discord OAuth error:", error);
@@ -243,6 +254,112 @@ app.post("/api/auth/logout", (req, res) => {
     return res.json({ success: true });
   });
 });
+
+// Admin authentication middleware
+function requireAdmin(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  if ((req.session as any).isAdmin !== true) {
+    return res.status(403).json({
+      error: "Admin access required."
+    });
+  }
+
+  next();
+}
+
+// Get all tickets (admin only)
+app.get("/api/admin/tickets", requireAdmin, async (_req, res) => {
+  try {
+    if (!supabase) {
+      return res.status(503).json({
+        error: "Ticket service is not configured."
+      });
+    }
+
+    const { data, error } = await supabase
+      .from("tickets")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("Admin ticket fetch failed:", error.message);
+      return res.status(500).json({
+        error: "Could not fetch tickets."
+      });
+    }
+
+    return res.json({
+      success: true,
+      tickets: data
+    });
+  } catch (error) {
+    console.error("Admin ticket API error:", error);
+    return res.status(500).json({
+      error: "Unexpected error fetching tickets."
+    });
+  }
+});
+
+// Update ticket status (admin only)
+app.patch(
+  "/api/admin/tickets/:id/status",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      if (!supabase) {
+        return res.status(503).json({
+          error: "Ticket service is not configured."
+        });
+      }
+
+      const ticketId = Number(req.params.id);
+      const status = req.body?.status;
+      const allowedStatuses = ["open", "in_progress", "resolved"];
+
+      if (!Number.isSafeInteger(ticketId) || ticketId < 1) {
+        return res.status(400).json({
+          error: "Invalid ticket ID."
+        });
+      }
+
+      if (
+        typeof status !== "string" ||
+        !allowedStatuses.includes(status)
+      ) {
+        return res.status(400).json({
+          error: "Invalid ticket status."
+        });
+      }
+
+      const { data, error } = await supabase
+        .from("tickets")
+        .update({ status })
+        .eq("id", ticketId)
+        .select("id, status")
+        .single();
+
+      if (error) {
+        console.error("Ticket status update failed:", error.message);
+        return res.status(500).json({
+          error: "Could not update ticket status."
+        });
+      }
+
+      return res.json({
+        success: true,
+        ticket: data
+      });
+    } catch (error) {
+      console.error("Ticket status API error:", error);
+      return res.status(500).json({
+        error: "Unexpected error updating ticket."
+      });
+    }
+  }
+);
 
 // Submit support ticket
 app.post("/api/tickets", async (req, res) => {
