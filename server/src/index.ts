@@ -20,6 +20,10 @@ const SESSION_SECRET = process.env.SESSION_SECRET;
 const REDIRECT_URI =
   "https://quest-master-website.onrender.com/auth/discord/callback";
 
+// GitHub Pages repository path
+const FRONTEND_APP_URL =
+  `${FRONTEND_URL}/quest-master-website`;
+
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -78,8 +82,8 @@ app.get("/api/health", (_req, res) => {
 // Safe configuration check
 app.get("/api/health/config", (_req, res) => {
   res.json({
-    hasSupabaseUrl: Boolean(process.env.SUPABASE_URL),
-    hasSupabaseKey: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
+    hasSupabaseUrl: Boolean(supabaseUrl),
+    hasSupabaseKey: Boolean(supabaseKey),
     hasDiscordClientId: Boolean(DISCORD_CLIENT_ID),
     hasDiscordClientSecret: Boolean(DISCORD_CLIENT_SECRET),
     hasAdminId: Boolean(ADMIN_DISCORD_ID),
@@ -87,14 +91,28 @@ app.get("/api/health/config", (_req, res) => {
   });
 });
 
-// Start Discord OAuth login
-app.get("/auth/discord", (req, res) => {
-  if (!DISCORD_CLIENT_ID || !DISCORD_CLIENT_SECRET || !SESSION_SECRET) {
+// Start Discord login
+function startDiscordLogin(
+  req: express.Request,
+  res: express.Response,
+  mode: "user" | "admin"
+) {
+  if (
+    !DISCORD_CLIENT_ID ||
+    !DISCORD_CLIENT_SECRET ||
+    !SESSION_SECRET
+  ) {
     return res.status(503).send("Discord login is not configured.");
   }
 
+  if (mode === "admin" && !ADMIN_DISCORD_ID) {
+    return res.status(503).send("Admin login is not configured.");
+  }
+
   const state = randomBytes(32).toString("hex");
+
   (req.session as any).oauthState = state;
+  (req.session as any).loginMode = mode;
 
   req.session.save((error) => {
     if (error) {
@@ -113,6 +131,16 @@ app.get("/auth/discord", (req, res) => {
       `https://discord.com/oauth2/authorize?${params.toString()}`
     );
   });
+}
+
+// Normal user login
+app.get("/auth/discord", (req, res) => {
+  return startDiscordLogin(req, res, "user");
+});
+
+// Admin login
+app.get("/auth/discord/admin", (req, res) => {
+  return startDiscordLogin(req, res, "admin");
 });
 
 // Discord OAuth callback
@@ -120,25 +148,24 @@ app.get("/auth/discord/callback", async (req, res) => {
   try {
     const code = req.query.code;
     const state = req.query.state;
+
     const savedState = (req.session as any).oauthState;
+    const loginMode = (req.session as any).loginMode;
 
     if (
       typeof code !== "string" ||
       typeof state !== "string" ||
       !savedState ||
-      state !== savedState
+      state !== savedState ||
+      !["user", "admin"].includes(loginMode)
     ) {
       return res.status(400).send("Invalid Discord login request.");
     }
 
     delete (req.session as any).oauthState;
+    delete (req.session as any).loginMode;
 
-    if (
-      !DISCORD_CLIENT_ID ||
-      !DISCORD_CLIENT_SECRET ||
-      !ADMIN_DISCORD_ID ||
-      !SESSION_SECRET
-    ) {
+    if (!DISCORD_CLIENT_ID || !DISCORD_CLIENT_SECRET) {
       return res.status(503).send("Discord login is not configured.");
     }
 
@@ -170,79 +197,142 @@ app.get("/auth/discord/callback", async (req, res) => {
     };
 
     if (!tokenData.access_token) {
-      return res.status(401).send("Discord did not return an access token.");
+      return res.status(401).send("Discord access token missing.");
     }
 
     const userResponse = await fetch(
       "https://discord.com/api/users/@me",
       {
         headers: {
-          Authorization: `${tokenData.token_type || "Bearer"} ${tokenData.access_token}`
+          Authorization:
+            `${tokenData.token_type || "Bearer"} ${tokenData.access_token}`
         }
       }
     );
 
     if (!userResponse.ok) {
-      return res.status(401).send("Could not verify your Discord account.");
+      return res.status(401).send("Could not verify Discord account.");
     }
 
     const discordUser = (await userResponse.json()) as {
       id: string;
       username: string;
+      global_name?: string | null;
+      avatar?: string | null;
     };
 
-    if (discordUser.id !== ADMIN_DISCORD_ID) {
-      return res.status(403).send("This Discord account is not an admin.");
+    // Admin verification
+    if (
+      loginMode === "admin" &&
+      discordUser.id !== ADMIN_DISCORD_ID
+    ) {
+      return res.status(403).send(
+        "Access denied. This Discord account is not the admin."
+      );
     }
 
-    // Regenerate session after successful authentication
+    // Create a fresh authenticated session
     req.session.regenerate((error) => {
       if (error) {
-        return res.status(500).send("Could not create admin session.");
+        return res.status(500).send("Could not create login session.");
       }
 
-      (req.session as any).isAdmin = true;
+      const isAdmin = loginMode === "admin";
+
+      (req.session as any).authenticated = true;
+      (req.session as any).isAdmin = isAdmin;
+      (req.session as any).role = isAdmin ? "admin" : "user";
       (req.session as any).discordId = discordUser.id;
       (req.session as any).discordUsername = discordUser.username;
+      (req.session as any).discordGlobalName =
+        discordUser.global_name || discordUser.username;
+      (req.session as any).discordAvatar = discordUser.avatar || null;
 
       req.session.cookie.maxAge = 24 * 60 * 60 * 1000;
 
       req.session.save((saveError) => {
         if (saveError) {
-          return res.status(500).send("Could not save admin session.");
+          return res.status(500).send("Could not save login session.");
         }
 
-        return res.send(
-          "Discord login successful! You are the Quest Master admin."
-        );
+        const destination = isAdmin
+          ? `${FRONTEND_APP_URL}/admin`
+          : `${FRONTEND_APP_URL}/dashboard`;
+
+        return res.redirect(destination);
       });
     });
   } catch (error) {
     console.error("Discord OAuth error:", error);
-    return res.status(500).send("Discord login failed. Please try again.");
+    return res.status(500).send("Discord login failed.");
   }
 });
 
-// Check current admin session
+// Current authenticated user
 app.get("/api/auth/me", (req, res) => {
-  const isAdmin = (req.session as any).isAdmin === true;
+  const authenticated =
+    (req.session as any).authenticated === true;
+
+  if (!authenticated) {
+    return res.json({
+      authenticated: false,
+      user: null
+    });
+  }
 
   return res.json({
-    authenticated: isAdmin,
-    user: isAdmin
-      ? {
-          id: (req.session as any).discordId,
-          username: (req.session as any).discordUsername
-        }
-      : null
+    authenticated: true,
+    user: {
+      id: (req.session as any).discordId,
+      username: (req.session as any).discordUsername,
+      globalName: (req.session as any).discordGlobalName,
+      avatar: (req.session as any).discordAvatar,
+      role: (req.session as any).role,
+      isAdmin: (req.session as any).isAdmin === true
+    }
   });
 });
 
-// Admin logout
+// Require login
+function requireAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  if ((req.session as any).authenticated !== true) {
+    return res.status(401).json({
+      error: "Login required."
+    });
+  }
+
+  next();
+}
+
+// Require admin
+function requireAdmin(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  if (
+    (req.session as any).authenticated !== true ||
+    (req.session as any).isAdmin !== true
+  ) {
+    return res.status(403).json({
+      error: "Admin access required."
+    });
+  }
+
+  next();
+}
+
+// Logout
 app.post("/api/auth/logout", (req, res) => {
   req.session.destroy((error) => {
     if (error) {
-      return res.status(500).json({ error: "Logout failed." });
+      return res.status(500).json({
+        error: "Logout failed."
+      });
     }
 
     res.clearCookie("questmaster.sid", {
@@ -254,21 +344,6 @@ app.post("/api/auth/logout", (req, res) => {
     return res.json({ success: true });
   });
 });
-
-// Admin authentication middleware
-function requireAdmin(
-  req: express.Request,
-  res: express.Response,
-  next: express.NextFunction
-) {
-  if ((req.session as any).isAdmin !== true) {
-    return res.status(403).json({
-      error: "Admin access required."
-    });
-  }
-
-  next();
-}
 
 // Get all tickets (admin only)
 app.get("/api/admin/tickets", requireAdmin, async (_req, res) => {
