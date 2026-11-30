@@ -66,8 +66,10 @@ export default function SupportPage() {
       setSubject("");
       setCategory("General");
       setMessage("");
-    } catch {
-      setError("Ticket service is not connected yet. Please try again later.");
+  } catch (err) {
+  setError(
+    err instanceof Error ? err.message : "Unknown error occurred."
+  );
     } finally {
       setLoading(false);
     }
