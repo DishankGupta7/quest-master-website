@@ -41,6 +41,17 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+// Safe configuration diagnostic: never returns secret values
+app.get("/api/health/config", (_req, res) => {
+  res.json({
+    hasSupabaseUrl: Boolean(process.env.SUPABASE_URL),
+    hasSupabaseKey: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
+    urlLooksValid: Boolean(
+      process.env.SUPABASE_URL?.startsWith("https://")
+    )
+  });
+});
+
 app.post("/api/tickets", async (req, res) => {
   try {
     if (!supabase) {
