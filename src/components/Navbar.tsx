@@ -4,7 +4,8 @@ import { Menu, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 const API_URL = "https://quest-master-website.onrender.com";
-const LOGO = "/quest-master-website/Assets/IMG-20261201-WA0086.jpg";
+const LOGO =
+  "https://raw.githubusercontent.com/dishankgaming25-hue/quest-master-website/main/Assets/IMG-20261201-WA0086.jpg";
 
 const links = [
   { name: "Home", path: "/" },
