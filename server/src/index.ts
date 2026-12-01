@@ -220,7 +220,6 @@ app.get("/auth/discord/callback", async (req, res) => {
       avatar?: string | null;
     };
 
-    // Admin verification
     if (
       loginMode === "admin" &&
       discordUser.id !== ADMIN_DISCORD_ID
@@ -230,7 +229,6 @@ app.get("/auth/discord/callback", async (req, res) => {
       );
     }
 
-    // Create authenticated session
     req.session.regenerate((error) => {
       if (error) {
         return res.status(500).send("Could not create login session.");
@@ -325,6 +323,35 @@ function requireAdmin(
   next();
 }
 
+// Validate ticket ID
+function getTicketId(value: string): number | null {
+  const id = Number(value);
+
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+// Check that a ticket belongs to the logged-in user
+async function getOwnedTicket(
+  ticketId: number,
+  userId: string
+) {
+  if (!supabase) {
+    return { ticket: null, error: "not_configured" };
+  }
+
+  const { data, error } = await supabase
+    .from("tickets")
+    .select("*")
+    .eq("id", ticketId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  return {
+    ticket: data,
+    error: error ? "database" : null
+  };
+}
+
 // Logout
 app.post("/api/auth/logout", (req, res) => {
   req.session.destroy((error) => {
@@ -344,7 +371,11 @@ app.post("/api/auth/logout", (req, res) => {
   });
 });
 
-// Get all tickets (admin only)
+// ==========================================
+// ADMIN TICKET APIs
+// ==========================================
+
+// Get all tickets
 app.get("/api/admin/tickets", requireAdmin, async (_req, res) => {
   try {
     if (!supabase) {
@@ -377,7 +408,7 @@ app.get("/api/admin/tickets", requireAdmin, async (_req, res) => {
   }
 });
 
-// Update ticket status (admin only)
+// Update ticket status: open, in_progress, resolved
 app.patch(
   "/api/admin/tickets/:id/status",
   requireAdmin,
@@ -389,11 +420,11 @@ app.patch(
         });
       }
 
-      const ticketId = Number(req.params.id);
+      const ticketId = getTicketId(req.params.id);
       const status = req.body?.status;
       const allowedStatuses = ["open", "in_progress", "resolved"];
 
-      if (!Number.isSafeInteger(ticketId) || ticketId < 1) {
+      if (!ticketId) {
         return res.status(400).json({
           error: "Invalid ticket ID."
         });
@@ -435,7 +466,399 @@ app.patch(
   }
 );
 
-// Submit support ticket (Discord login required)
+// Get ticket replies (admin)
+app.get(
+  "/api/admin/tickets/:id/replies",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      if (!supabase) {
+        return res.status(503).json({
+          error: "Ticket service is not configured."
+        });
+      }
+
+      const ticketId = getTicketId(req.params.id);
+
+      if (!ticketId) {
+        return res.status(400).json({
+          error: "Invalid ticket ID."
+        });
+      }
+
+      const { data, error } = await supabase
+        .from("ticket_replies")
+        .select("*")
+        .eq("ticket_id", ticketId)
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        console.error("Reply fetch failed:", error.message);
+        return res.status(500).json({
+          error: "Could not fetch replies."
+        });
+      }
+
+      return res.json({
+        success: true,
+        replies: data
+      });
+    } catch (error) {
+      console.error("Admin reply fetch error:", error);
+      return res.status(500).json({
+        error: "Unexpected error fetching replies."
+      });
+    }
+  }
+);
+
+// Send admin reply
+app.post(
+  "/api/admin/tickets/:id/replies",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      if (!supabase) {
+        return res.status(503).json({
+          error: "Ticket service is not configured."
+        });
+      }
+
+      const ticketId = getTicketId(req.params.id);
+      const message = req.body?.message;
+
+      if (!ticketId) {
+        return res.status(400).json({
+          error: "Invalid ticket ID."
+        });
+      }
+
+      if (
+        typeof message !== "string" ||
+        !message.trim() ||
+        message.trim().length > 5000
+      ) {
+        return res.status(400).json({
+          error: "Reply must be between 1 and 5000 characters."
+        });
+      }
+
+      const { data: ticket, error: ticketError } = await supabase
+        .from("tickets")
+        .select("id, status")
+        .eq("id", ticketId)
+        .maybeSingle();
+
+      if (ticketError) {
+        return res.status(500).json({
+          error: "Could not check ticket."
+        });
+      }
+
+      if (!ticket) {
+        return res.status(404).json({
+          error: "Ticket not found."
+        });
+      }
+
+      const { data, error } = await supabase
+        .from("ticket_replies")
+        .insert({
+          ticket_id: ticketId,
+          sender_id: (req.session as any).discordId,
+          sender_name:
+            (req.session as any).discordGlobalName || "Admin",
+          sender_role: "admin",
+          message: message.trim()
+        })
+        .select("*")
+        .single();
+
+      if (error) {
+        console.error("Admin reply failed:", error.message);
+        return res.status(500).json({
+          error: "Could not send reply."
+        });
+      }
+
+      return res.status(201).json({
+        success: true,
+        reply: data
+      });
+    } catch (error) {
+      console.error("Admin reply error:", error);
+      return res.status(500).json({
+        error: "Unexpected error sending reply."
+      });
+    }
+  }
+);
+
+// Delete ticket and replies
+app.delete(
+  "/api/admin/tickets/:id",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      if (!supabase) {
+        return res.status(503).json({
+          error: "Ticket service is not configured."
+        });
+      }
+
+      const ticketId = getTicketId(req.params.id);
+
+      if (!ticketId) {
+        return res.status(400).json({
+          error: "Invalid ticket ID."
+        });
+      }
+
+      const { data: ticket, error: findError } = await supabase
+        .from("tickets")
+        .select("id")
+        .eq("id", ticketId)
+        .maybeSingle();
+
+      if (findError) {
+        return res.status(500).json({
+          error: "Could not find ticket."
+        });
+      }
+
+      if (!ticket) {
+        return res.status(404).json({
+          error: "Ticket not found."
+        });
+      }
+
+      const { error: repliesError } = await supabase
+        .from("ticket_replies")
+        .delete()
+        .eq("ticket_id", ticketId);
+
+      if (repliesError) {
+        console.error("Reply deletion failed:", repliesError.message);
+        return res.status(500).json({
+          error: "Could not delete ticket replies."
+        });
+      }
+
+      const { error: deleteError } = await supabase
+        .from("tickets")
+        .delete()
+        .eq("id", ticketId);
+
+      if (deleteError) {
+        console.error("Ticket deletion failed:", deleteError.message);
+        return res.status(500).json({
+          error: "Could not delete ticket."
+        });
+      }
+
+      return res.json({
+        success: true,
+        message: "Ticket deleted successfully."
+      });
+    } catch (error) {
+      console.error("Ticket deletion error:", error);
+      return res.status(500).json({
+        error: "Unexpected error deleting ticket."
+      });
+    }
+  }
+);
+
+// ==========================================
+// USER TICKET APIs
+// ==========================================
+
+// Get logged-in user's tickets
+app.get("/api/my/tickets", requireAuth, async (req, res) => {
+  try {
+    if (!supabase) {
+      return res.status(503).json({
+        error: "Ticket service is not configured."
+      });
+    }
+
+    const userId = (req.session as any).discordId;
+
+    const { data, error } = await supabase
+      .from("tickets")
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      console.error("User ticket fetch failed:", error.message);
+      return res.status(500).json({
+        error: "Could not fetch your tickets."
+      });
+    }
+
+    return res.json({
+      success: true,
+      tickets: data
+    });
+  } catch (error) {
+    console.error("User ticket API error:", error);
+    return res.status(500).json({
+      error: "Unexpected error fetching your tickets."
+    });
+  }
+});
+
+// Get replies for user's own ticket
+app.get(
+  "/api/my/tickets/:id/replies",
+  requireAuth,
+  async (req, res) => {
+    try {
+      if (!supabase) {
+        return res.status(503).json({
+          error: "Ticket service is not configured."
+        });
+      }
+
+      const ticketId = getTicketId(req.params.id);
+
+      if (!ticketId) {
+        return res.status(400).json({
+          error: "Invalid ticket ID."
+        });
+      }
+
+      const userId = (req.session as any).discordId;
+      const result = await getOwnedTicket(ticketId, userId);
+
+      if (result.error) {
+        return res.status(500).json({
+          error: "Could not check ticket ownership."
+        });
+      }
+
+      if (!result.ticket) {
+        return res.status(404).json({
+          error: "Ticket not found."
+        });
+      }
+
+      const { data, error } = await supabase
+        .from("ticket_replies")
+        .select("*")
+        .eq("ticket_id", ticketId)
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        console.error("User reply fetch failed:", error.message);
+        return res.status(500).json({
+          error: "Could not fetch replies."
+        });
+      }
+
+      return res.json({
+        success: true,
+        replies: data
+      });
+    } catch (error) {
+      console.error("User reply fetch error:", error);
+      return res.status(500).json({
+        error: "Unexpected error fetching replies."
+      });
+    }
+  }
+);
+
+// Send reply to own ticket
+app.post(
+  "/api/my/tickets/:id/replies",
+  requireAuth,
+  async (req, res) => {
+    try {
+      if (!supabase) {
+        return res.status(503).json({
+          error: "Ticket service is not configured."
+        });
+      }
+
+      const ticketId = getTicketId(req.params.id);
+      const message = req.body?.message;
+
+      if (!ticketId) {
+        return res.status(400).json({
+          error: "Invalid ticket ID."
+        });
+      }
+
+      if (
+        typeof message !== "string" ||
+        !message.trim() ||
+        message.trim().length > 5000
+      ) {
+        return res.status(400).json({
+          error: "Message must be between 1 and 5000 characters."
+        });
+      }
+
+      const userId = (req.session as any).discordId;
+      const result = await getOwnedTicket(ticketId, userId);
+
+      if (result.error) {
+        return res.status(500).json({
+          error: "Could not check ticket ownership."
+        });
+      }
+
+      if (!result.ticket) {
+        return res.status(404).json({
+          error: "Ticket not found."
+        });
+      }
+
+      if (result.ticket.status === "resolved") {
+        return res.status(400).json({
+          error: "This ticket is closed. Please ask support to reopen it."
+        });
+      }
+
+      const { data, error } = await supabase
+        .from("ticket_replies")
+        .insert({
+          ticket_id: ticketId,
+          sender_id: userId,
+          sender_name:
+            (req.session as any).discordGlobalName || "User",
+          sender_role: "user",
+          message: message.trim()
+        })
+        .select("*")
+        .single();
+
+      if (error) {
+        console.error("User reply failed:", error.message);
+        return res.status(500).json({
+          error: "Could not send reply."
+        });
+      }
+
+      return res.status(201).json({
+        success: true,
+        reply: data
+      });
+    } catch (error) {
+      console.error("User reply error:", error);
+      return res.status(500).json({
+        error: "Unexpected error sending reply."
+      });
+    }
+  }
+);
+
+// ==========================================
+// CREATE SUPPORT TICKET
+// ==========================================
+
 app.post("/api/tickets", requireAuth, async (req, res) => {
   try {
     if (!supabase) {
@@ -481,7 +904,8 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
         message: cleanMessage,
         status: "open",
         user_id: (req.session as any).discordId,
-        user_name: (req.session as any).discordGlobalName
+        user_name:
+          (req.session as any).discordGlobalName || "User"
       })
       .select("id")
       .single();
