@@ -254,7 +254,6 @@ app.get("/auth/discord/callback", async (req, res) => {
           return res.status(500).send("Could not save login session.");
         }
 
-        // Admin goes to homepage, normal user goes to dashboard
         const destination = isAdmin
           ? `${FRONTEND_APP_URL}/#/`
           : `${FRONTEND_APP_URL}/#/dashboard`;
@@ -436,8 +435,8 @@ app.patch(
   }
 );
 
-// Submit support ticket
-app.post("/api/tickets", async (req, res) => {
+// Submit support ticket (Discord login required)
+app.post("/api/tickets", requireAuth, async (req, res) => {
   try {
     if (!supabase) {
       return res.status(503).json({
@@ -480,7 +479,9 @@ app.post("/api/tickets", async (req, res) => {
         subject: cleanSubject,
         category: cleanCategory,
         message: cleanMessage,
-        status: "open"
+        status: "open",
+        user_id: (req.session as any).discordId,
+        user_name: (req.session as any).discordGlobalName
       })
       .select("id")
       .single();
