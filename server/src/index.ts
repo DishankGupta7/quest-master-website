@@ -924,27 +924,9 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
         TICKET_COOLDOWN_MS - (Date.now() - lastCreatedAt);
 
       if (remaining > 0) {
-        const retryAt = new Date(
-          lastCreatedAt + TICKET_COOLDOWN_MS
-        ).toISOString();
-
-        const remainingHours = Math.floor(
-          remaining / (60 * 60 * 1000)
-        );
-
-        const remainingMinutes = Math.ceil(
-          (remaining % (60 * 60 * 1000)) / (60 * 1000)
-        );
-
         return res.status(429).json({
           success: false,
-          cooldown: true,
-          error:
-            "You can create only one support ticket every 24 hours.",
-          remainingMs: remaining,
-          remainingHours,
-          remainingMinutes,
-          retryAt
+          error: "You can create only one support ticket every 24 hours."
         });
       }
     }
@@ -975,8 +957,7 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
     return res.status(201).json({
       success: true,
       ticket: data,
-      message:
-        "Ticket created successfully. You can create another after 24 hours."
+      message: "Ticket created successfully."
     });
   } catch (error) {
     console.error("Ticket API error:", error);
