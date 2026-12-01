@@ -20,8 +20,7 @@ const SESSION_SECRET = process.env.SESSION_SECRET;
 const REDIRECT_URI =
   "https://quest-master-website.onrender.com/auth/discord/callback";
 
-const FRONTEND_APP_URL =
-  `${FRONTEND_URL}/quest-master-website`;
+const FRONTEND_APP_URL = `${FRONTEND_URL}/quest-master-website`;
 
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -61,7 +60,7 @@ app.use(
   })
 );
 
-// Home
+// HOME
 app.get("/", (_req, res) => {
   res.json({
     name: "Quest Master API",
@@ -70,7 +69,7 @@ app.get("/", (_req, res) => {
   });
 });
 
-// Health check
+// HEALTH CHECK
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "healthy",
@@ -78,7 +77,7 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Configuration check
+// CONFIGURATION CHECK
 app.get("/api/health/config", (_req, res) => {
   res.json({
     hasSupabaseUrl: Boolean(supabaseUrl),
@@ -90,17 +89,13 @@ app.get("/api/health/config", (_req, res) => {
   });
 });
 
-// Start Discord login
+// DISCORD LOGIN
 function startDiscordLogin(
   req: express.Request,
   res: express.Response,
   mode: "user" | "admin"
 ) {
-  if (
-    !DISCORD_CLIENT_ID ||
-    !DISCORD_CLIENT_SECRET ||
-    !SESSION_SECRET
-  ) {
+  if (!DISCORD_CLIENT_ID || !DISCORD_CLIENT_SECRET || !SESSION_SECRET) {
     return res.status(503).send("Discord login is not configured.");
   }
 
@@ -132,17 +127,15 @@ function startDiscordLogin(
   });
 }
 
-// Normal user login
 app.get("/auth/discord", (req, res) => {
   return startDiscordLogin(req, res, "user");
 });
 
-// Admin login
 app.get("/auth/discord/admin", (req, res) => {
   return startDiscordLogin(req, res, "admin");
 });
 
-// Discord OAuth callback
+// DISCORD OAUTH CALLBACK
 app.get("/auth/discord/callback", async (req, res) => {
   try {
     const code = req.query.code;
@@ -265,7 +258,7 @@ app.get("/auth/discord/callback", async (req, res) => {
   }
 });
 
-// Current authenticated user
+// CURRENT USER
 app.get("/api/auth/me", (req, res) => {
   const authenticated =
     (req.session as any).authenticated === true;
@@ -290,7 +283,7 @@ app.get("/api/auth/me", (req, res) => {
   });
 });
 
-// Require login
+// AUTH MIDDLEWARE
 function requireAuth(
   req: express.Request,
   res: express.Response,
@@ -305,7 +298,7 @@ function requireAuth(
   next();
 }
 
-// Require admin
+// ADMIN MIDDLEWARE
 function requireAdmin(
   req: express.Request,
   res: express.Response,
@@ -323,18 +316,19 @@ function requireAdmin(
   next();
 }
 
-// Validate ticket ID
-function getTicketId(value: string): number | null {
+// TICKET ID VALIDATION — FIXED TYPESCRIPT ERROR
+function getTicketId(value: string | string[]): number | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+
   const id = Number(value);
 
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-// Check that a ticket belongs to the logged-in user
-async function getOwnedTicket(
-  ticketId: number,
-  userId: string
-) {
+// CHECK TICKET OWNERSHIP
+async function getOwnedTicket(ticketId: number, userId: string) {
   if (!supabase) {
     return { ticket: null, error: "not_configured" };
   }
@@ -352,7 +346,7 @@ async function getOwnedTicket(
   };
 }
 
-// Logout
+// LOGOUT
 app.post("/api/auth/logout", (req, res) => {
   req.session.destroy((error) => {
     if (error) {
@@ -375,7 +369,7 @@ app.post("/api/auth/logout", (req, res) => {
 // ADMIN TICKET APIs
 // ==========================================
 
-// Get all tickets
+// GET ALL TICKETS
 app.get("/api/admin/tickets", requireAdmin, async (_req, res) => {
   try {
     if (!supabase) {
@@ -408,7 +402,7 @@ app.get("/api/admin/tickets", requireAdmin, async (_req, res) => {
   }
 });
 
-// Update ticket status: open, in_progress, resolved
+// UPDATE TICKET STATUS
 app.patch(
   "/api/admin/tickets/:id/status",
   requireAdmin,
@@ -466,7 +460,7 @@ app.patch(
   }
 );
 
-// Get ticket replies (admin)
+// GET TICKET REPLIES — ADMIN
 app.get(
   "/api/admin/tickets/:id/replies",
   requireAdmin,
@@ -512,7 +506,7 @@ app.get(
   }
 );
 
-// Send admin reply
+// SEND ADMIN REPLY
 app.post(
   "/api/admin/tickets/:id/replies",
   requireAdmin,
@@ -594,7 +588,7 @@ app.post(
   }
 );
 
-// Delete ticket and replies
+// DELETE TICKET AND ITS REPLIES
 app.delete(
   "/api/admin/tickets/:id",
   requireAdmin,
@@ -673,7 +667,7 @@ app.delete(
 // USER TICKET APIs
 // ==========================================
 
-// Get logged-in user's tickets
+// GET LOGGED-IN USER'S TICKETS
 app.get("/api/my/tickets", requireAuth, async (req, res) => {
   try {
     if (!supabase) {
@@ -709,7 +703,7 @@ app.get("/api/my/tickets", requireAuth, async (req, res) => {
   }
 });
 
-// Get replies for user's own ticket
+// GET REPLIES FOR USER'S OWN TICKET
 app.get(
   "/api/my/tickets/:id/replies",
   requireAuth,
@@ -770,7 +764,7 @@ app.get(
   }
 );
 
-// Send reply to own ticket
+// SEND REPLY TO OWN TICKET
 app.post(
   "/api/my/tickets/:id/replies",
   requireAuth,
@@ -929,6 +923,7 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
   }
 });
 
+// START SERVER
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Quest Master API running on port ${PORT}`);
 });
