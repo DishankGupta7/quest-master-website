@@ -30,6 +30,8 @@ const supabase =
     ? createClient(supabaseUrl, supabaseKey)
     : null;
 
+const TICKET_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 app.set("trust proxy", 1);
 
 app.use(
@@ -316,7 +318,7 @@ function requireAdmin(
   next();
 }
 
-// TICKET ID VALIDATION — FIXED TYPESCRIPT ERROR
+// TICKET ID VALIDATION
 function getTicketId(value: string | string[]): number | null {
   if (typeof value !== "string") {
     return null;
@@ -850,7 +852,7 @@ app.post(
 );
 
 // ==========================================
-// CREATE SUPPORT TICKET
+// CREATE SUPPORT TICKET — 24 HOUR COOLDOWN
 // ==========================================
 
 app.post("/api/tickets", requireAuth, async (req, res) => {
@@ -890,6 +892,64 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
       });
     }
 
+    const userId = (req.session as any).discordId;
+
+    // FIND THE USER'S MOST RECENT TICKET
+    const { data: lastTicket, error: cooldownError } = await supabase
+      .from("tickets")
+      .select("created_at")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (cooldownError) {
+      console.error(
+        "Ticket cooldown check failed:",
+        cooldownError.message
+      );
+
+      return res.status(500).json({
+        error: "Could not verify ticket cooldown. Please try again."
+      });
+    }
+
+    // CHECK 24-HOUR COOLDOWN
+    if (lastTicket?.created_at) {
+      const lastCreatedAt = new Date(
+        lastTicket.created_at
+      ).getTime();
+
+      const remaining =
+        TICKET_COOLDOWN_MS - (Date.now() - lastCreatedAt);
+
+      if (remaining > 0) {
+        const retryAt = new Date(
+          lastCreatedAt + TICKET_COOLDOWN_MS
+        ).toISOString();
+
+        const remainingHours = Math.floor(
+          remaining / (60 * 60 * 1000)
+        );
+
+        const remainingMinutes = Math.ceil(
+          (remaining % (60 * 60 * 1000)) / (60 * 1000)
+        );
+
+        return res.status(429).json({
+          success: false,
+          cooldown: true,
+          error:
+            "You can create only one support ticket every 24 hours.",
+          remainingMs: remaining,
+          remainingHours,
+          remainingMinutes,
+          retryAt
+        });
+      }
+    }
+
+    // CREATE NEW TICKET
     const { data, error } = await supabase
       .from("tickets")
       .insert({
@@ -897,7 +957,7 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
         category: cleanCategory,
         message: cleanMessage,
         status: "open",
-        user_id: (req.session as any).discordId,
+        user_id: userId,
         user_name:
           (req.session as any).discordGlobalName || "User"
       })
@@ -906,6 +966,7 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
 
     if (error) {
       console.error("Ticket creation failed:", error.message);
+
       return res.status(500).json({
         error: "Could not create ticket. Please try again."
       });
@@ -913,10 +974,13 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      ticket: data
+      ticket: data,
+      message:
+        "Ticket created successfully. You can create another after 24 hours."
     });
   } catch (error) {
     console.error("Ticket API error:", error);
+
     return res.status(500).json({
       error: "An unexpected error occurred."
     });
