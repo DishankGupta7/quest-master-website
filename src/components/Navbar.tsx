@@ -1,9 +1,10 @@
 
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { Crown, Menu, X } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 const API_URL = "https://quest-master-website.onrender.com";
+const LOGO = "/quest-master-website/Assets/IMG-20261201-WA0086.jpg";
 
 const links = [
   { name: "Home", path: "/" },
@@ -76,9 +77,12 @@ export default function Navbar() {
     <header className="sticky top-0 z-50 border-b border-white/10 bg-[#090611]/90 backdrop-blur-xl">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
         <Link to="/" className="flex items-center gap-3" onClick={closeMenu}>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-600/20 text-yellow-400">
-            <Crown size={23} />
-          </div>
+          <img
+            src={LOGO}
+            alt="Quest Master Logo"
+            className="h-10 w-10 rounded-xl object-cover"
+          />
+
           <div>
             <span className="block text-lg font-extrabold tracking-wide">
               QUEST <span className="text-yellow-400">MASTER</span>
