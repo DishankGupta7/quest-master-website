@@ -20,7 +20,6 @@ const SESSION_SECRET = process.env.SESSION_SECRET;
 const REDIRECT_URI =
   "https://quest-master-website.onrender.com/auth/discord/callback";
 
-// GitHub Pages repository path
 const FRONTEND_APP_URL =
   `${FRONTEND_URL}/quest-master-website`;
 
@@ -79,7 +78,7 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Safe configuration check
+// Configuration check
 app.get("/api/health/config", (_req, res) => {
   res.json({
     hasSupabaseUrl: Boolean(supabaseUrl),
@@ -231,7 +230,7 @@ app.get("/auth/discord/callback", async (req, res) => {
       );
     }
 
-    // Create a fresh authenticated session
+    // Create authenticated session
     req.session.regenerate((error) => {
       if (error) {
         return res.status(500).send("Could not create login session.");
@@ -255,9 +254,10 @@ app.get("/auth/discord/callback", async (req, res) => {
           return res.status(500).send("Could not save login session.");
         }
 
+        // HashRouter-compatible redirect
         const destination = isAdmin
-          ? `${FRONTEND_APP_URL}/admin`
-          : `${FRONTEND_APP_URL}/dashboard`;
+          ? `${FRONTEND_APP_URL}/#/admin`
+          : `${FRONTEND_APP_URL}/#/dashboard`;
 
         return res.redirect(destination);
       });
@@ -430,7 +430,7 @@ app.patch(
     } catch (error) {
       console.error("Ticket status API error:", error);
       return res.status(500).json({
-        error: "Unexpected error updating ticket."
+        error: "Unexpected error updating ticket status."
       });
     }
   }
