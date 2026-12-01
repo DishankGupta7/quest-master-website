@@ -1,28 +1,12 @@
 
 <!DOCTYPE html>
-<html>
-  <head>
-    <meta charset="UTF-8" />
-    <title>Redirecting...</title>
-    <script>
-      const segment = 1;
-      const location = window.location;
-      const redirect =
-        location.protocol +
-        "//" +
-        location.host +
-        location.pathname.split("/").slice(0, segment + 1).join("/") +
-        "/?/" +
-        location.pathname.slice(
-          location.pathname.split("/").slice(0, segment + 1).join("/").length + 1
-        ) +
-        location.search.replace(/&/g, "~and~") +
-        location.hash;
-
-      location.replace(redirect);
-    </script>
-  </head>
-  <body>
-    Redirecting...
-  </body>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Page Not Found | Quest Master</title>
+  <meta http-equiv="refresh" content="0;url=/quest-master-website/" />
+</head>
+<body>
+  Redirecting to Quest Master...
+</body>
 </html>
