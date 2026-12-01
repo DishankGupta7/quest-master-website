@@ -1,5 +1,5 @@
 
-import { useState, useEffect, type FormEvent } from "react";
+import { useState, useEffect, useCallback, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
   Mail,
@@ -9,65 +9,178 @@ import {
   Send,
   CheckCircle,
   AlertCircle,
-  LogIn
+  LogIn,
+  RefreshCw,
+  ArrowLeft,
 } from "lucide-react";
 import { Card, SectionHeading, Button } from "../components/UI";
 import { api } from "../lib/api";
 
 const API_URL = "https://quest-master-website.onrender.com";
 
+type TicketStatus = "open" | "in_progress" | "resolved";
+
+type SupportTicket = {
+  id: number;
+  subject: string;
+  category: string;
+  message: string;
+  status: TicketStatus;
+  created_at: string;
+};
+
+type Reply = {
+  id: number;
+  ticket_id: number;
+  sender_id: string;
+  sender_name: string;
+  sender_role: string;
+  message: string;
+  created_at: string;
+};
+
 const faqs = [
   {
     question: "What is Quest Master?",
     answer:
-      "Quest Master is a Discord bot focused on quests, economy, rewards, XP and community progression."
+      "Quest Master is a Discord bot focused on quests, economy, rewards, XP and community progression.",
   },
   {
     question: "How do I view bot commands?",
     answer:
-      "Visit the Commands page to explore the documented bot commands."
+      "Visit the Commands page to explore the documented bot commands.",
   },
   {
     question: "How can I contact support?",
     answer:
-      "Create a support ticket using the form above. Our support team can review your request."
+      "Create a support ticket using the form above. Our support team can review your request.",
   },
   {
     question: "Can I manage my server using the dashboard?",
     answer:
-      "Discord login and live server configuration are being developed."
-  }
+      "Discord login and live server configuration are being developed.",
+  },
 ];
 
 export default function SupportPage() {
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState("General");
   const [message, setMessage] = useState("");
+  const [replyMessage, setReplyMessage] = useState("");
+
   const [loading, setLoading] = useState(false);
+  const [replyLoading, setReplyLoading] = useState(false);
+  const [ticketsLoading, setTicketsLoading] = useState(false);
+  const [repliesLoading, setRepliesLoading] = useState(false);
+
   const [success, setSuccess] = useState("");
   const [error, setError] = useState("");
+
   const [isAdmin, setIsAdmin] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
+
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [selectedTicket, setSelectedTicket] =
+    useState<SupportTicket | null>(null);
+  const [replies, setReplies] = useState<Reply[]>([]);
+
+  const loadTickets = useCallback(async () => {
+    setTicketsLoading(true);
+
+    try {
+      const response = await fetch(`${API_URL}/api/my/tickets`, {
+        credentials: "include",
+      });
+
+      if (!response.ok) {
+        throw new Error("Could not load your tickets.");
+      }
+
+      const data = await response.json();
+      const ticketList = data.tickets ?? data;
+
+      setTickets(ticketList);
+
+      if (selectedTicket) {
+        const updated = ticketList.find(
+          (ticket: SupportTicket) => ticket.id === selectedTicket.id
+        );
+
+        if (updated) {
+          setSelectedTicket(updated);
+        } else {
+          setSelectedTicket(null);
+          setReplies([]);
+        }
+      }
+    } catch {
+      setError("Your tickets load nahi ho paaye. Please try again.");
+    } finally {
+      setTicketsLoading(false);
+    }
+  }, [selectedTicket]);
+
+  const loadReplies = useCallback(async (ticketId: number) => {
+    setRepliesLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/my/tickets/${ticketId}/replies`,
+        { credentials: "include" }
+      );
+
+      if (!response.ok) {
+        throw new Error("Could not load conversation.");
+      }
+
+      const data = await response.json();
+      setReplies(data.replies ?? data);
+    } catch {
+      setError("Conversation load nahi ho paayi. Please try again.");
+    } finally {
+      setRepliesLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
 
     fetch(`${API_URL}/api/auth/me`, {
-      credentials: "include"
+      credentials: "include",
     })
       .then((response) => {
-        if (!response.ok) throw new Error("Authentication check failed");
+        if (!response.ok) {
+          throw new Error("Authentication check failed");
+        }
         return response.json();
       })
-      .then((data) => {
+      .then(async (data) => {
         if (!active) return;
 
-        setAuthenticated(data.authenticated === true);
+        const loggedIn = data.authenticated === true;
+
+        setAuthenticated(loggedIn);
         setIsAdmin(
-          data.authenticated === true &&
-          data.user?.isAdmin === true
+          loggedIn && data.user?.isAdmin === true
         );
+
+        if (loggedIn) {
+          const response = await fetch(`${API_URL}/api/my/tickets`, {
+            credentials: "include",
+          });
+
+          if (!response.ok) {
+            throw new Error("Could not load tickets.");
+          }
+
+          const ticketData = await response.json();
+
+          if (active) {
+            setTickets(ticketData.tickets ?? ticketData);
+          }
+        }
       })
       .catch(() => {
         if (active) {
@@ -95,7 +208,9 @@ export default function SupportPage() {
     }
 
     if (subject.trim().length < 4 || message.trim().length < 10) {
-      setError("Subject must be at least 4 characters and message at least 10.");
+      setError(
+        "Subject must be at least 4 characters and message at least 10."
+      );
       return;
     }
 
@@ -105,13 +220,15 @@ export default function SupportPage() {
       const result = await api.post<{ message?: string }>("/api/tickets", {
         subject: subject.trim(),
         category,
-        message: message.trim()
+        message: message.trim(),
       });
 
       setSuccess(result.message || "Your ticket has been submitted.");
       setSubject("");
       setCategory("General");
       setMessage("");
+
+      await loadTickets();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unknown error occurred."
@@ -119,6 +236,73 @@ export default function SupportPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function openTicket(ticket: SupportTicket) {
+    setSelectedTicket(ticket);
+    setReplies([]);
+    setReplyMessage("");
+    setSuccess("");
+    await loadReplies(ticket.id);
+  }
+
+  async function sendReply() {
+    if (!selectedTicket || !replyMessage.trim()) return;
+
+    setReplyLoading(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/my/tickets/${selectedTicket.id}/replies`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: replyMessage.trim(),
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || "Reply could not be sent.");
+      }
+
+      setReplyMessage("");
+      setSuccess("Your reply has been sent.");
+
+      await loadReplies(selectedTicket.id);
+      await loadTickets();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Reply send nahi ho paaya."
+      );
+    } finally {
+      setReplyLoading(false);
+    }
+  }
+
+  function statusLabel(status: TicketStatus) {
+    if (status === "in_progress") return "In Progress";
+    if (status === "resolved") return "Resolved";
+    return "Open";
+  }
+
+  function statusStyle(status: TicketStatus) {
+    if (status === "resolved") {
+      return "border-green-500/20 bg-green-500/10 text-green-400";
+    }
+
+    if (status === "in_progress") {
+      return "border-yellow-500/20 bg-yellow-500/10 text-yellow-300";
+    }
+
+    return "border-blue-500/20 bg-blue-500/10 text-blue-300";
   }
 
   return (
@@ -246,8 +430,8 @@ export default function SupportPage() {
               </div>
               <h2 className="text-lg font-bold">Support Tickets</h2>
               <p className="mt-2 text-sm leading-7 text-gray-400">
-                Login with Discord to create a ticket. You will be able to
-                follow your support conversations once ticket tracking is connected.
+                Track your tickets and communicate directly with the Quest
+                Master support team.
               </p>
             </Card>
 
@@ -263,6 +447,223 @@ export default function SupportPage() {
             </Card>
           </div>
         </div>
+
+        {authenticated && (
+          <section className="mx-auto mt-14 max-w-5xl">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-bold">My Support Tickets</h2>
+                <p className="mt-1 text-sm text-gray-400">
+                  View your tickets and support conversations.
+                </p>
+              </div>
+
+              <button
+                onClick={loadTickets}
+                disabled={ticketsLoading}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm hover:border-purple-400 disabled:opacity-50"
+              >
+                <RefreshCw size={16} />
+                Refresh
+              </button>
+            </div>
+
+            {ticketsLoading ? (
+              <p className="py-8 text-gray-400">Loading your tickets...</p>
+            ) : tickets.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-white/5 p-8 text-center">
+                <Ticket size={32} className="mx-auto mb-3 text-purple-300" />
+                <h3 className="font-bold">No tickets yet</h3>
+                <p className="mt-2 text-sm text-gray-400">
+                  Submit your first support ticket using the form above.
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-5 lg:grid-cols-2">
+                <div className="space-y-3">
+                  {tickets.map((ticket) => (
+                    <button
+                      key={ticket.id}
+                      onClick={() => openTicket(ticket)}
+                      className={`w-full rounded-xl border p-4 text-left transition ${
+                        selectedTicket?.id === ticket.id
+                          ? "border-purple-500 bg-purple-500/10"
+                          : "border-white/10 bg-white/5 hover:border-purple-500/50"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-bold">{ticket.subject}</h3>
+                        <span
+                          className={`rounded-full border px-2 py-1 text-xs ${statusStyle(ticket.status)}`}
+                        >
+                          {statusLabel(ticket.status)}
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-xs text-gray-400">
+                        Ticket #{ticket.id} · {ticket.category}
+                      </p>
+
+                      <p className="mt-2 text-xs text-gray-500">
+                        {new Date(ticket.created_at).toLocaleString()}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="min-w-0 rounded-xl border border-white/10 bg-white/5 p-5">
+                  {!selectedTicket ? (
+                    <div className="flex min-h-56 items-center justify-center text-center text-sm text-gray-400">
+                      Select a ticket to view its conversation.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="mb-5 border-b border-white/10 pb-4">
+                        <button
+                          onClick={() => {
+                            setSelectedTicket(null);
+                            setReplies([]);
+                          }}
+                          className="mb-3 inline-flex items-center gap-2 text-xs text-gray-400 hover:text-white"
+                        >
+                          <ArrowLeft size={14} />
+                          Back to tickets
+                        </button>
+
+                        <h3 className="break-words text-xl font-bold">
+                          {selectedTicket.subject}
+                        </h3>
+
+                        <p className="mt-1 text-xs text-gray-400">
+                          Ticket #{selectedTicket.id} · {selectedTicket.category}
+                        </p>
+
+                        <span
+                          className={`mt-3 inline-flex rounded-full border px-3 py-1 text-xs ${statusStyle(selectedTicket.status)}`}
+                        >
+                          {statusLabel(selectedTicket.status)}
+                        </span>
+                      </div>
+
+                      <div className="mb-5 rounded-lg border border-white/10 bg-[#11111b] p-4">
+                        <p className="mb-2 text-xs font-bold text-purple-300">
+                          YOUR ORIGINAL MESSAGE
+                        </p>
+                        <p className="whitespace-pre-wrap break-words text-sm text-gray-300">
+                          {selectedTicket.message}
+                        </p>
+                        <p className="mt-3 text-xs text-gray-500">
+                          {new Date(selectedTicket.created_at).toLocaleString()}
+                        </p>
+                      </div>
+
+                      <h4 className="mb-3 font-semibold">
+                        Conversation
+                      </h4>
+
+                      {repliesLoading ? (
+                        <p className="py-5 text-sm text-gray-400">
+                          Loading conversation...
+                        </p>
+                      ) : replies.length === 0 ? (
+                        <p className="rounded-lg bg-[#11111b] p-4 text-sm text-gray-400">
+                          No replies yet. Our support team will respond here.
+                        </p>
+                      ) : (
+                        <div className="max-h-96 space-y-3 overflow-y-auto">
+                          {replies.map((reply) => (
+                            <div
+                              key={reply.id}
+                              className={`rounded-lg border p-4 ${
+                                reply.sender_role === "admin"
+                                  ? "border-purple-500/20 bg-purple-500/10"
+                                  : "border-white/10 bg-[#11111b]"
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-sm font-semibold">
+                                  {reply.sender_name || "Support"}
+                                  <span className="ml-2 text-xs text-purple-300">
+                                    {reply.sender_role === "admin"
+                                      ? "SUPPORT TEAM"
+                                      : "YOU"}
+                                  </span>
+                                </p>
+                                <p className="text-xs text-gray-500">
+                                  {new Date(reply.created_at).toLocaleString()}
+                                </p>
+                              </div>
+
+                              <p className="mt-3 whitespace-pre-wrap break-words text-sm text-gray-300">
+                                {reply.message}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-5 border-t border-white/10 pt-5">
+                        {selectedTicket.status === "resolved" ? (
+                          <p className="rounded-lg border border-green-500/20 bg-green-500/10 p-4 text-sm text-green-300">
+                            This ticket is resolved. Contact the support team
+                            if you need it reopened.
+                          </p>
+                        ) : (
+                          <>
+                            <label className="mb-2 block text-sm font-semibold">
+                              Send a Reply
+                            </label>
+
+                            <textarea
+                              value={replyMessage}
+                              onChange={(e) => setReplyMessage(e.target.value)}
+                              rows={3}
+                              maxLength={5000}
+                              placeholder="Write your message..."
+                              className="w-full resize-y rounded-lg border border-white/10 bg-[#11111b] p-3 text-sm text-white outline-none focus:border-purple-400"
+                            />
+
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                              <span className="text-xs text-gray-500">
+                                {replyMessage.length}/5000
+                              </span>
+
+                              <button
+                                onClick={sendReply}
+                                disabled={replyLoading || !replyMessage.trim()}
+                                className="inline-flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2 text-sm font-bold hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Send size={15} />
+                                {replyLoading ? "Sending..." : "Send Reply"}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {(error || success) && (
+              <div
+                className={`mt-5 flex items-center gap-2 rounded-xl border p-3 text-sm ${
+                  error
+                    ? "border-red-500/20 bg-red-500/10 text-red-300"
+                    : "border-green-500/20 bg-green-500/10 text-green-300"
+                }`}
+              >
+                {error ? (
+                  <AlertCircle size={18} />
+                ) : (
+                  <CheckCircle size={18} />
+                )}
+                {error || success}
+              </div>
+            )}
+          </section>
+        )}
 
         {isAdmin && (
           <div className="mx-auto mt-10 max-w-5xl rounded-2xl border border-yellow-400/20 bg-yellow-400/5 p-6">
