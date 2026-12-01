@@ -19,10 +19,12 @@ import { Button, Card, SectionHeading } from "../components/UI";
 const BANNER =
   "https://raw.githubusercontent.com/dishankgaming25-hue/quest-master-website/main/Assets/file_0000000031d88207b92b63d7545b93ee.png";
 
+const INVITE_LINK =
+  "https://discord.com/oauth2/authorize?client_id=1533350942391537705&permissions=8&integration_type=0&scope=bot+applications.commands";
+
 export default function HomePage() {
   return (
     <div className="overflow-hidden">
-      {/* Homepage Banner */}
       <section className="px-4 pt-6 sm:px-6 sm:pt-8">
         <div className="mx-auto max-w-7xl overflow-hidden rounded-2xl border border-purple-400/20 shadow-lg shadow-purple-900/20">
           <img
@@ -58,7 +60,7 @@ export default function HomePage() {
 
             <div className="mt-9 flex flex-wrap gap-4">
               <a
-                href="https://discord.com"
+                href={INVITE_LINK}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -189,11 +191,16 @@ export default function HomePage() {
             Explore Quest Master and discover new ways to make your
             Discord community more engaging.
           </p>
-          <Link to="/features" className="mt-8 inline-block">
+          <a
+            href={INVITE_LINK}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-8 inline-block"
+          >
             <Button>
               Get Started <ArrowRight size={18} />
             </Button>
-          </Link>
+          </a>
         </div>
       </section>
     </div>
