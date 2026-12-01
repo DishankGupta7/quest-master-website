@@ -16,9 +16,23 @@ import {
 import { features } from "../data/features";
 import { Button, Card, SectionHeading } from "../components/UI";
 
+const BANNER =
+  "https://raw.githubusercontent.com/dishankgaming25-hue/quest-master-website/main/Assets/file_0000000031d88207b92b63d7545b93ee.png";
+
 export default function HomePage() {
   return (
     <div className="overflow-hidden">
+      {/* Homepage Banner */}
+      <section className="px-4 pt-6 sm:px-6 sm:pt-8">
+        <div className="mx-auto max-w-7xl overflow-hidden rounded-2xl border border-purple-400/20 shadow-lg shadow-purple-900/20">
+          <img
+            src={BANNER}
+            alt="Quest Master Banner"
+            className="block h-auto w-full object-contain"
+          />
+        </div>
+      </section>
+
       <section className="relative px-5 pb-24 pt-24 sm:pt-32">
         <div className="absolute left-1/2 top-10 -z-10 h-80 w-80 -translate-x-1/2 rounded-full bg-purple-700/20 blur-[120px]" />
 
@@ -185,4 +199,3 @@ export default function HomePage() {
     </div>
   );
 }
-
