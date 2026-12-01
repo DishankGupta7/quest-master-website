@@ -8,7 +8,8 @@ import {
   Ticket,
   Send,
   CheckCircle,
-  AlertCircle
+  AlertCircle,
+  LogIn
 } from "lucide-react";
 import { Card, SectionHeading, Button } from "../components/UI";
 import { api } from "../lib/api";
@@ -46,6 +47,8 @@ export default function SupportPage() {
   const [success, setSuccess] = useState("");
   const [error, setError] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -53,17 +56,27 @@ export default function SupportPage() {
     fetch(`${API_URL}/api/auth/me`, {
       credentials: "include"
     })
-      .then((response) => response.json())
+      .then((response) => {
+        if (!response.ok) throw new Error("Authentication check failed");
+        return response.json();
+      })
       .then((data) => {
-        if (active) {
-          setIsAdmin(
-            data.authenticated === true &&
-            data.user?.isAdmin === true
-          );
-        }
+        if (!active) return;
+
+        setAuthenticated(data.authenticated === true);
+        setIsAdmin(
+          data.authenticated === true &&
+          data.user?.isAdmin === true
+        );
       })
       .catch(() => {
-        if (active) setIsAdmin(false);
+        if (active) {
+          setAuthenticated(false);
+          setIsAdmin(false);
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
       });
 
     return () => {
@@ -75,6 +88,11 @@ export default function SupportPage() {
     event.preventDefault();
     setSuccess("");
     setError("");
+
+    if (!authenticated) {
+      setError("Please login with Discord before submitting a ticket.");
+      return;
+    }
 
     if (subject.trim().length < 4 || message.trim().length < 10) {
       setError("Subject must be at least 4 characters and message at least 10.");
@@ -126,75 +144,99 @@ export default function SupportPage() {
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Subject
-                </label>
-                <input
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="What do you need help with?"
-                  maxLength={100}
-                  required
-                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none focus:border-purple-400"
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Category
-                </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#171020] px-4 py-3 text-white outline-none focus:border-purple-400"
-                >
-                  <option>General</option>
-                  <option>Technical Issue</option>
-                  <option>Bug Report</option>
-                  <option>Account Help</option>
-                  <option>Other</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-2 block text-sm font-semibold">
-                  Message
-                </label>
-                <textarea
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Explain your issue in detail..."
-                  rows={6}
-                  maxLength={3000}
-                  required
-                  className="w-full resize-y rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none focus:border-purple-400"
-                />
-                <p className="mt-1 text-right text-xs text-gray-500">
-                  {message.length}/3000
+            {authLoading ? (
+              <p className="py-6 text-gray-400">
+                Checking Discord login...
+              </p>
+            ) : !authenticated ? (
+              <div className="rounded-xl border border-purple-500/20 bg-purple-500/10 p-6">
+                <LogIn size={28} className="mb-3 text-purple-300" />
+                <h3 className="text-lg font-bold">
+                  Discord Login Required
+                </h3>
+                <p className="mt-2 text-sm leading-6 text-gray-400">
+                  Please login with Discord before creating a support ticket.
+                  Your ticket will be linked to your account.
                 </p>
+                <Link
+                  to="/login"
+                  className="mt-5 inline-flex items-center gap-2 rounded-xl bg-purple-600 px-5 py-3 text-sm font-bold text-white hover:bg-purple-500"
+                >
+                  <LogIn size={17} />
+                  Login with Discord
+                </Link>
               </div>
-
-              {success && (
-                <div className="flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-300">
-                  <CheckCircle size={18} />
-                  {success}
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-5">
+                <div>
+                  <label className="mb-2 block text-sm font-semibold">
+                    Subject
+                  </label>
+                  <input
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="What do you need help with?"
+                    maxLength={100}
+                    required
+                    className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none focus:border-purple-400"
+                  />
                 </div>
-              )}
 
-              {error && (
-                <div className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-300">
-                  <AlertCircle size={18} />
-                  {error}
+                <div>
+                  <label className="mb-2 block text-sm font-semibold">
+                    Category
+                  </label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-[#171020] px-4 py-3 text-white outline-none focus:border-purple-400"
+                  >
+                    <option>General</option>
+                    <option>Technical Issue</option>
+                    <option>Bug Report</option>
+                    <option>Account Help</option>
+                    <option>Other</option>
+                  </select>
                 </div>
-              )}
 
-              <Button type="submit" loading={loading} className="w-full">
-                <Send size={17} />
-                Submit Ticket
-              </Button>
-            </form>
+                <div>
+                  <label className="mb-2 block text-sm font-semibold">
+                    Message
+                  </label>
+                  <textarea
+                    value={message}
+                    onChange={(e) => setMessage(e.target.value)}
+                    placeholder="Explain your issue in detail..."
+                    rows={6}
+                    maxLength={3000}
+                    required
+                    className="w-full resize-y rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white outline-none focus:border-purple-400"
+                  />
+                  <p className="mt-1 text-right text-xs text-gray-500">
+                    {message.length}/3000
+                  </p>
+                </div>
+
+                {success && (
+                  <div className="flex items-center gap-2 rounded-xl border border-green-500/20 bg-green-500/10 p-3 text-sm text-green-300">
+                    <CheckCircle size={18} />
+                    {success}
+                  </div>
+                )}
+
+                {error && (
+                  <div className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-300">
+                    <AlertCircle size={18} />
+                    {error}
+                  </div>
+                )}
+
+                <Button type="submit" loading={loading} className="w-full">
+                  <Send size={17} />
+                  Submit Ticket
+                </Button>
+              </form>
+            )}
           </Card>
 
           <div className="space-y-5 lg:col-span-2">
@@ -204,8 +246,8 @@ export default function SupportPage() {
               </div>
               <h2 className="text-lg font-bold">Support Tickets</h2>
               <p className="mt-2 text-sm leading-7 text-gray-400">
-                Submit your issue through the form. Ticket tracking and replies
-                will be connected through the backend.
+                Login with Discord to create a ticket. You will be able to
+                follow your support conversations once ticket tracking is connected.
               </p>
             </Card>
 
