@@ -254,9 +254,9 @@ app.get("/auth/discord/callback", async (req, res) => {
           return res.status(500).send("Could not save login session.");
         }
 
-        // HashRouter-compatible redirect
+        // Admin goes to homepage, normal user goes to dashboard
         const destination = isAdmin
-          ? `${FRONTEND_APP_URL}/#/admin`
+          ? `${FRONTEND_APP_URL}/#/`
           : `${FRONTEND_APP_URL}/#/dashboard`;
 
         return res.redirect(destination);
