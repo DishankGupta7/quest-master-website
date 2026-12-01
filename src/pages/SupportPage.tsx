@@ -1,5 +1,6 @@
 
-import { useState, type FormEvent } from "react";
+import { useState, useEffect, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
   Mail,
   HelpCircle,
@@ -11,6 +12,8 @@ import {
 } from "lucide-react";
 import { Card, SectionHeading, Button } from "../components/UI";
 import { api } from "../lib/api";
+
+const API_URL = "https://quest-master-website.onrender.com";
 
 const faqs = [
   {
@@ -42,6 +45,31 @@ export default function SupportPage() {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState("");
   const [error, setError] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    fetch(`${API_URL}/api/auth/me`, {
+      credentials: "include"
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (active) {
+          setIsAdmin(
+            data.authenticated === true &&
+            data.user?.isAdmin === true
+          );
+        }
+      })
+      .catch(() => {
+        if (active) setIsAdmin(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,7 +84,7 @@ export default function SupportPage() {
     setLoading(true);
 
     try {
-      const result = await api.post<{ message: string }>("/api/tickets", {
+      const result = await api.post<{ message?: string }>("/api/tickets", {
         subject: subject.trim(),
         category,
         message: message.trim()
@@ -66,10 +94,10 @@ export default function SupportPage() {
       setSubject("");
       setCategory("General");
       setMessage("");
-  } catch (err) {
-  setError(
-    err instanceof Error ? err.message : "Unknown error occurred."
-  );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unknown error occurred."
+      );
     } finally {
       setLoading(false);
     }
@@ -193,6 +221,28 @@ export default function SupportPage() {
             </Card>
           </div>
         </div>
+
+        {isAdmin && (
+          <div className="mx-auto mt-10 max-w-5xl rounded-2xl border border-yellow-400/20 bg-yellow-400/5 p-6">
+            <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="text-xl font-bold text-yellow-300">
+                  Admin Ticket Management
+                </h2>
+                <p className="mt-1 text-sm text-gray-400">
+                  Review and manage submitted support tickets.
+                </p>
+              </div>
+
+              <Link
+                to="/admin"
+                className="rounded-xl bg-yellow-400 px-5 py-3 text-sm font-bold text-black transition hover:bg-yellow-300"
+              >
+                Manage Tickets
+              </Link>
+            </div>
+          </div>
+        )}
 
         <section className="mx-auto mt-20 max-w-3xl">
           <SectionHeading
