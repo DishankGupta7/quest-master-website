@@ -1,7 +1,9 @@
 
-import { Link, NavLink } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { Crown, Menu, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+const API_URL = "https://quest-master-website.onrender.com";
 
 const links = [
   { name: "Home", path: "/" },
@@ -13,11 +15,67 @@ const links = [
 
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let active = true;
+
+    fetch(`${API_URL}/api/auth/me`, {
+      credentials: "include"
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (!active) return;
+
+        setAuthenticated(data.authenticated === true);
+        setIsAdmin(data.user?.isAdmin === true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthenticated(false);
+        setIsAdmin(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+
+    setLoggingOut(true);
+
+    try {
+      const response = await fetch(`${API_URL}/api/auth/logout`, {
+        method: "POST",
+        credentials: "include"
+      });
+
+      if (!response.ok) {
+        throw new Error("Logout failed");
+      }
+
+      setAuthenticated(false);
+      setIsAdmin(false);
+      setMenuOpen(false);
+      navigate("/");
+    } catch {
+      alert("Logout failed. Please try again.");
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const closeMenu = () => setMenuOpen(false);
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/10 bg-[#090611]/90 backdrop-blur-xl">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
-        <Link to="/" className="flex items-center gap-3">
+        <Link to="/" className="flex items-center gap-3" onClick={closeMenu}>
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-600/20 text-yellow-400">
             <Crown size={23} />
           </div>
@@ -25,7 +83,9 @@ export default function Navbar() {
             <span className="block text-lg font-extrabold tracking-wide">
               QUEST <span className="text-yellow-400">MASTER</span>
             </span>
-            <span className="text-xs text-gray-400">Level up your community</span>
+            <span className="text-xs text-gray-400">
+              Level up your community
+            </span>
           </div>
         </Link>
 
@@ -48,18 +108,42 @@ export default function Navbar() {
         </div>
 
         <div className="hidden items-center gap-3 md:flex">
-          <Link
-            to="/login"
-            className="rounded-xl border border-purple-500/50 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-purple-600/20"
-          >
-            Login
-          </Link>
-          <Link
-            to="/dashboard"
-            className="rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold transition hover:bg-purple-500"
-          >
-            Dashboard
-          </Link>
+          {authenticated ? (
+            <>
+              {!isAdmin && (
+                <Link
+                  to="/dashboard"
+                  className="rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold transition hover:bg-purple-500"
+                >
+                  Dashboard
+                </Link>
+              )}
+
+              <button
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="rounded-xl border border-red-500/50 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-red-500/20 disabled:opacity-50"
+              >
+                {loggingOut ? "Logging out..." : "Logout"}
+              </button>
+            </>
+          ) : (
+            <>
+              <Link
+                to="/login"
+                className="rounded-xl border border-purple-500/50 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-purple-600/20"
+              >
+                Login
+              </Link>
+
+              <Link
+                to="/dashboard"
+                className="rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold transition hover:bg-purple-500"
+              >
+                Dashboard
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -78,7 +162,7 @@ export default function Navbar() {
               <NavLink
                 key={link.path}
                 to={link.path}
-                onClick={() => setMenuOpen(false)}
+                onClick={closeMenu}
                 className={({ isActive }) =>
                   `text-sm font-medium ${
                     isActive ? "text-yellow-400" : "text-gray-300"
@@ -89,21 +173,45 @@ export default function Navbar() {
               </NavLink>
             ))}
 
-            <Link
-              to="/login"
-              onClick={() => setMenuOpen(false)}
-              className="rounded-lg border border-purple-500/50 px-4 py-3 text-center font-bold"
-            >
-              Login
-            </Link>
+            {authenticated ? (
+              <>
+                {!isAdmin && (
+                  <Link
+                    to="/dashboard"
+                    onClick={closeMenu}
+                    className="rounded-lg bg-purple-600 px-4 py-3 text-center font-bold"
+                  >
+                    Open Dashboard
+                  </Link>
+                )}
 
-            <Link
-              to="/dashboard"
-              onClick={() => setMenuOpen(false)}
-              className="rounded-lg bg-purple-600 px-4 py-3 text-center font-bold"
-            >
-              Open Dashboard
-            </Link>
+                <button
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                  className="rounded-lg border border-red-500/50 px-4 py-3 text-center font-bold disabled:opacity-50"
+                >
+                  {loggingOut ? "Logging out..." : "Logout"}
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  onClick={closeMenu}
+                  className="rounded-lg border border-purple-500/50 px-4 py-3 text-center font-bold"
+                >
+                  Login
+                </Link>
+
+                <Link
+                  to="/dashboard"
+                  onClick={closeMenu}
+                  className="rounded-lg bg-purple-600 px-4 py-3 text-center font-bold"
+                >
+                  Open Dashboard
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}
