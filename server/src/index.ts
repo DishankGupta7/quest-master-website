@@ -3,7 +3,12 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import session from "express-session";
-import { randomBytes } from "crypto";
+import {
+  randomBytes,
+  createHash,
+  createHmac,
+  timingSafeEqual
+} from "crypto";
 import { createClient } from "@supabase/supabase-js";
 
 dotenv.config();
@@ -31,6 +36,21 @@ const supabase =
     : null;
 
 const TICKET_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const HANDOFF_EXPIRY_MS = 5 * 60 * 1000;
+const AUTH_TOKEN_EXPIRY_SECONDS = 30 * 60;
+
+type AuthUser = {
+  id: string;
+  username: string;
+  globalName: string;
+  avatar: string | null;
+  role: "user" | "admin";
+  isAdmin: boolean;
+};
+
+type AuthTokenPayload = AuthUser & {
+  exp: number;
+};
 
 app.set("trust proxy", 1);
 
@@ -45,6 +65,10 @@ app.use(express.json({ limit: "20kb" }));
 
 if (!SESSION_SECRET) {
   console.error("SESSION_SECRET is missing.");
+}
+
+if (!supabase) {
+  console.error("Supabase is not configured.");
 }
 
 app.use(
@@ -62,7 +86,125 @@ app.use(
   })
 );
 
+// ==========================================
+// AUTHENTICATION HELPERS
+// ==========================================
+
+function getSessionUser(req: express.Request): AuthUser | null {
+  const data = req.session as any;
+
+  if (data.authenticated !== true || !data.discordId) {
+    return null;
+  }
+
+  return {
+    id: data.discordId,
+    username: data.discordUsername || "User",
+    globalName: data.discordGlobalName || data.discordUsername || "User",
+    avatar: data.discordAvatar || null,
+    role: data.role === "admin" ? "admin" : "user",
+    isAdmin: data.isAdmin === true
+  };
+}
+
+function getRequestUser(req: express.Request): AuthUser | null {
+  const bearerUser = (req as any).authUser as AuthUser | undefined;
+  return bearerUser || getSessionUser(req);
+}
+
+function createAuthToken(user: AuthUser): string {
+  if (!SESSION_SECRET) {
+    throw new Error("SESSION_SECRET is missing.");
+  }
+
+  const payload: AuthTokenPayload = {
+    ...user,
+    exp: Math.floor(Date.now() / 1000) + AUTH_TOKEN_EXPIRY_SECONDS
+  };
+
+  const encodedPayload = Buffer.from(
+    JSON.stringify(payload)
+  ).toString("base64url");
+
+  const signature = createHmac("sha256", SESSION_SECRET)
+    .update(encodedPayload)
+    .digest("base64url");
+
+  return `${encodedPayload}.${signature}`;
+}
+
+function verifyAuthToken(token: string): AuthUser | null {
+  try {
+    if (!SESSION_SECRET) return null;
+
+    const parts = token.split(".");
+    if (parts.length !== 2) return null;
+
+    const [encodedPayload, suppliedSignature] = parts;
+
+    const expectedSignature = createHmac("sha256", SESSION_SECRET)
+      .update(encodedPayload)
+      .digest();
+
+    const actualSignature = Buffer.from(
+      suppliedSignature,
+      "base64url"
+    );
+
+    if (
+      actualSignature.length !== expectedSignature.length ||
+      !timingSafeEqual(actualSignature, expectedSignature)
+    ) {
+      return null;
+    }
+
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, "base64url").toString("utf8")
+    ) as AuthTokenPayload;
+
+    if (
+      !payload.id ||
+      !payload.username ||
+      !["user", "admin"].includes(payload.role) ||
+      typeof payload.exp !== "number" ||
+      payload.exp <= Math.floor(Date.now() / 1000)
+    ) {
+      return null;
+    }
+
+    return {
+      id: payload.id,
+      username: payload.username,
+      globalName: payload.globalName || payload.username,
+      avatar: payload.avatar || null,
+      role: payload.role,
+      isAdmin: payload.role === "admin" && payload.isAdmin === true
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getBearerUser(req: express.Request): AuthUser | null {
+  const authorization = req.headers.authorization;
+
+  if (!authorization?.startsWith("Bearer ")) {
+    return null;
+  }
+
+  const token = authorization.slice(7).trim();
+
+  if (!token || token.length > 4096) {
+    return null;
+  }
+
+  return verifyAuthToken(token);
+}
+
+// ==========================================
 // HOME
+// ==========================================
+
 app.get("/", (_req, res) => {
   res.json({
     name: "Quest Master API",
@@ -71,7 +213,10 @@ app.get("/", (_req, res) => {
   });
 });
 
+// ==========================================
 // HEALTH CHECK
+// ==========================================
+
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "healthy",
@@ -79,7 +224,6 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// CONFIGURATION CHECK
 app.get("/api/health/config", (_req, res) => {
   res.json({
     hasSupabaseUrl: Boolean(supabaseUrl),
@@ -91,7 +235,10 @@ app.get("/api/health/config", (_req, res) => {
   });
 });
 
+// ==========================================
 // DISCORD LOGIN
+// ==========================================
+
 function startDiscordLogin(
   req: express.Request,
   res: express.Response,
@@ -137,7 +284,10 @@ app.get("/auth/discord/admin", (req, res) => {
   return startDiscordLogin(req, res, "admin");
 });
 
-// DISCORD OAUTH CALLBACK
+// ==========================================
+// DISCORD OAUTH CALLBACK + HANDOFF CODE
+// ==========================================
+
 app.get("/auth/discord/callback", async (req, res) => {
   try {
     const code = req.query.code;
@@ -161,6 +311,10 @@ app.get("/auth/discord/callback", async (req, res) => {
 
     if (!DISCORD_CLIENT_ID || !DISCORD_CLIENT_SECRET) {
       return res.status(503).send("Discord login is not configured.");
+    }
+
+    if (!supabase) {
+      return res.status(503).send("Authentication service is not configured.");
     }
 
     const tokenResponse = await fetch(
@@ -224,35 +378,55 @@ app.get("/auth/discord/callback", async (req, res) => {
       );
     }
 
-    req.session.regenerate((error) => {
-      if (error) {
-        return res.status(500).send("Could not create login session.");
+    const isAdmin = loginMode === "admin";
+
+    const authUser: AuthUser = {
+      id: discordUser.id,
+      username: discordUser.username,
+      globalName: discordUser.global_name || discordUser.username,
+      avatar: discordUser.avatar || null,
+      role: isAdmin ? "admin" : "user",
+      isAdmin
+    };
+
+    // Generate a one-time code. Only its SHA-256 hash is stored.
+    const handoffCode = randomBytes(32).toString("hex");
+    const codeHash = createHash("sha256")
+      .update(handoffCode)
+      .digest("hex");
+
+    const expiresAt = new Date(
+      Date.now() + HANDOFF_EXPIRY_MS
+    ).toISOString();
+
+    const { error: insertError } = await supabase
+      .from("auth_handoff_codes")
+      .insert({
+        code_hash: codeHash,
+        discord_id: authUser.id,
+        discord_username: authUser.username,
+        discord_global_name: authUser.globalName,
+        discord_avatar: authUser.avatar,
+        role: authUser.role,
+        expires_at: expiresAt
+      });
+
+    if (insertError) {
+      console.error("Handoff code creation failed:", insertError.message);
+      return res.status(500).send("Could not complete login.");
+    }
+
+    // Destroy the temporary OAuth session.
+    req.session.destroy((sessionError) => {
+      if (sessionError) {
+        console.error("OAuth session cleanup failed:", sessionError);
       }
 
-      const isAdmin = loginMode === "admin";
+      const destination =
+        `${FRONTEND_APP_URL}/?handoff=${encodeURIComponent(handoffCode)}` +
+        `#/auth/callback`;
 
-      (req.session as any).authenticated = true;
-      (req.session as any).isAdmin = isAdmin;
-      (req.session as any).role = isAdmin ? "admin" : "user";
-      (req.session as any).discordId = discordUser.id;
-      (req.session as any).discordUsername = discordUser.username;
-      (req.session as any).discordGlobalName =
-        discordUser.global_name || discordUser.username;
-      (req.session as any).discordAvatar = discordUser.avatar || null;
-
-      req.session.cookie.maxAge = 24 * 60 * 60 * 1000;
-
-      req.session.save((saveError) => {
-        if (saveError) {
-          return res.status(500).send("Could not save login session.");
-        }
-
-        const destination = isAdmin
-          ? `${FRONTEND_APP_URL}/#/`
-          : `${FRONTEND_APP_URL}/#/dashboard`;
-
-        return res.redirect(destination);
-      });
+      return res.redirect(destination);
     });
   } catch (error) {
     console.error("Discord OAuth error:", error);
@@ -260,12 +434,94 @@ app.get("/auth/discord/callback", async (req, res) => {
   }
 });
 
-// CURRENT USER
-app.get("/api/auth/me", (req, res) => {
-  const authenticated =
-    (req.session as any).authenticated === true;
+// ==========================================
+// EXCHANGE ONE-TIME CODE FOR AUTH TOKEN
+// ==========================================
 
-  if (!authenticated) {
+app.post("/api/auth/exchange", async (req, res) => {
+  try {
+    if (!supabase || !SESSION_SECRET) {
+      return res.status(503).json({
+        error: "Authentication service is not configured."
+      });
+    }
+
+    const code = req.body?.code;
+
+    if (
+      typeof code !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(code)
+    ) {
+      return res.status(400).json({
+        error: "Invalid or missing handoff code."
+      });
+    }
+
+    const codeHash = createHash("sha256")
+      .update(code)
+      .digest("hex");
+
+    // Atomic one-time redemption: only an unused, unexpired code
+    // can be marked as used and returned.
+    const { data, error } = await supabase
+      .from("auth_handoff_codes")
+      .update({ used_at: new Date().toISOString() })
+      .eq("code_hash", codeHash)
+      .is("used_at", null)
+      .gt("expires_at", new Date().toISOString())
+      .select(
+        "discord_id, discord_username, discord_global_name, discord_avatar, role"
+      )
+      .maybeSingle();
+
+    if (error) {
+      console.error("Handoff exchange failed:", error.message);
+      return res.status(500).json({
+        error: "Could not complete login."
+      });
+    }
+
+    if (!data) {
+      return res.status(401).json({
+        error: "This login code is invalid, expired, or already used."
+      });
+    }
+
+    const isAdmin = data.role === "admin";
+
+    const user: AuthUser = {
+      id: data.discord_id,
+      username: data.discord_username,
+      globalName: data.discord_global_name || data.discord_username,
+      avatar: data.discord_avatar || null,
+      role: isAdmin ? "admin" : "user",
+      isAdmin
+    };
+
+    const authToken = createAuthToken(user);
+
+    return res.json({
+      success: true,
+      token: authToken,
+      expiresIn: AUTH_TOKEN_EXPIRY_SECONDS,
+      user
+    });
+  } catch (error) {
+    console.error("Auth exchange error:", error);
+    return res.status(500).json({
+      error: "Unexpected error completing login."
+    });
+  }
+});
+
+// ==========================================
+// CURRENT USER
+// ==========================================
+
+app.get("/api/auth/me", (req, res) => {
+  const user = getBearerUser(req) || getSessionUser(req);
+
+  if (!user) {
     return res.json({
       authenticated: false,
       user: null
@@ -274,51 +530,52 @@ app.get("/api/auth/me", (req, res) => {
 
   return res.json({
     authenticated: true,
-    user: {
-      id: (req.session as any).discordId,
-      username: (req.session as any).discordUsername,
-      globalName: (req.session as any).discordGlobalName,
-      avatar: (req.session as any).discordAvatar,
-      role: (req.session as any).role,
-      isAdmin: (req.session as any).isAdmin === true
-    }
+    user
   });
 });
 
+// ==========================================
 // AUTH MIDDLEWARE
+// ==========================================
+
 function requireAuth(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
 ) {
-  if ((req.session as any).authenticated !== true) {
+  const user = getBearerUser(req) || getSessionUser(req);
+
+  if (!user) {
     return res.status(401).json({
       error: "Login required."
     });
   }
 
+  (req as any).authUser = user;
   next();
 }
 
-// ADMIN MIDDLEWARE
 function requireAdmin(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
 ) {
-  if (
-    (req.session as any).authenticated !== true ||
-    (req.session as any).isAdmin !== true
-  ) {
+  const user = getBearerUser(req) || getSessionUser(req);
+
+  if (!user || !user.isAdmin || user.role !== "admin") {
     return res.status(403).json({
       error: "Admin access required."
     });
   }
 
+  (req as any).authUser = user;
   next();
 }
 
-// TICKET ID VALIDATION
+// ==========================================
+// TICKET HELPERS
+// ==========================================
+
 function getTicketId(value: string | string[]): number | null {
   if (typeof value !== "string") {
     return null;
@@ -329,7 +586,6 @@ function getTicketId(value: string | string[]): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-// CHECK TICKET OWNERSHIP
 async function getOwnedTicket(ticketId: number, userId: string) {
   if (!supabase) {
     return { ticket: null, error: "not_configured" };
@@ -348,8 +604,15 @@ async function getOwnedTicket(ticketId: number, userId: string) {
   };
 }
 
+// ==========================================
 // LOGOUT
+// ==========================================
+
 app.post("/api/auth/logout", (req, res) => {
+  if (!req.session) {
+    return res.json({ success: true });
+  }
+
   req.session.destroy((error) => {
     if (error) {
       return res.status(500).json({
@@ -557,13 +820,14 @@ app.post(
         });
       }
 
+      const user = getRequestUser(req)!;
+
       const { data, error } = await supabase
         .from("ticket_replies")
         .insert({
           ticket_id: ticketId,
-          sender_id: (req.session as any).discordId,
-          sender_name:
-            (req.session as any).discordGlobalName || "Admin",
+          sender_id: user.id,
+          sender_name: user.globalName || "Admin",
           sender_role: "admin",
           message: message.trim()
         })
@@ -678,12 +942,12 @@ app.get("/api/my/tickets", requireAuth, async (req, res) => {
       });
     }
 
-    const userId = (req.session as any).discordId;
+    const user = getRequestUser(req)!;
 
     const { data, error } = await supabase
       .from("tickets")
       .select("*")
-      .eq("user_id", userId)
+      .eq("user_id", user.id)
       .order("created_at", { ascending: false });
 
     if (error) {
@@ -725,8 +989,8 @@ app.get(
         });
       }
 
-      const userId = (req.session as any).discordId;
-      const result = await getOwnedTicket(ticketId, userId);
+      const user = getRequestUser(req)!;
+      const result = await getOwnedTicket(ticketId, user.id);
 
       if (result.error) {
         return res.status(500).json({
@@ -797,8 +1061,8 @@ app.post(
         });
       }
 
-      const userId = (req.session as any).discordId;
-      const result = await getOwnedTicket(ticketId, userId);
+      const user = getRequestUser(req)!;
+      const result = await getOwnedTicket(ticketId, user.id);
 
       if (result.error) {
         return res.status(500).json({
@@ -822,9 +1086,8 @@ app.post(
         .from("ticket_replies")
         .insert({
           ticket_id: ticketId,
-          sender_id: userId,
-          sender_name:
-            (req.session as any).discordGlobalName || "User",
+          sender_id: user.id,
+          sender_name: user.globalName || "User",
           sender_role: "user",
           message: message.trim()
         })
@@ -892,7 +1155,8 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
       });
     }
 
-    const userId = (req.session as any).discordId;
+    const user = getRequestUser(req)!;
+    const userId = user.id;
 
     // FIND THE USER'S MOST RECENT TICKET
     const { data: lastTicket, error: cooldownError } = await supabase
@@ -940,8 +1204,7 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
         message: cleanMessage,
         status: "open",
         user_id: userId,
-        user_name:
-          (req.session as any).discordGlobalName || "User"
+        user_name: user.globalName || "User"
       })
       .select("id")
       .single();
@@ -968,7 +1231,10 @@ app.post("/api/tickets", requireAuth, async (req, res) => {
   }
 });
 
+// ==========================================
 // START SERVER
+// ==========================================
+
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Quest Master API running on port ${PORT}`);
 });
