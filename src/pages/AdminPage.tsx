@@ -5,6 +5,14 @@ const API_URL =
   import.meta.env.VITE_API_URL ||
   "https://quest-master-website.onrender.com";
 
+function getAuthHeaders(): Record<string, string> {
+  const token = sessionStorage.getItem("questmaster_token");
+
+  return token
+    ? { Authorization: `Bearer ${token}` }
+    : {};
+}
+
 type Ticket = {
   id: number;
   subject: string;
@@ -43,7 +51,7 @@ export default function AdminPage() {
 
     try {
       const response = await fetch(`${API_URL}/api/admin/tickets`, {
-        credentials: "include",
+        headers: getAuthHeaders(),
       });
 
       if (!response.ok) {
@@ -80,7 +88,9 @@ export default function AdminPage() {
     try {
       const response = await fetch(
         `${API_URL}/api/admin/tickets/${ticketId}/replies`,
-        { credentials: "include" }
+        {
+          headers: getAuthHeaders(),
+        }
       );
 
       if (!response.ok) {
@@ -98,7 +108,7 @@ export default function AdminPage() {
 
   useEffect(() => {
     loadTickets();
-  }, []);
+  }, [loadTickets]);
 
   async function openTicket(ticket: Ticket) {
     setSelectedTicket(ticket);
@@ -119,8 +129,10 @@ export default function AdminPage() {
         `${API_URL}/api/admin/tickets/${id}/status`,
         {
           method: "PATCH",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeaders(),
+          },
           body: JSON.stringify({ status }),
         }
       );
@@ -148,8 +160,10 @@ export default function AdminPage() {
         `${API_URL}/api/admin/tickets/${selectedTicket.id}/replies`,
         {
           method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeaders(),
+          },
           body: JSON.stringify({ message: replyMessage.trim() }),
         }
       );
@@ -183,7 +197,7 @@ export default function AdminPage() {
         `${API_URL}/api/admin/tickets/${ticket.id}`,
         {
           method: "DELETE",
-          credentials: "include",
+          headers: getAuthHeaders(),
         }
       );
 
