@@ -14,9 +14,16 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { Card, SectionHeading, Button } from "../components/UI";
-import { api } from "../lib/api";
 
 const API_URL = "https://quest-master-website.onrender.com";
+
+function getAuthHeaders(): Record<string, string> {
+  const token = sessionStorage.getItem("questmaster_token");
+
+  return token
+    ? { Authorization: `Bearer ${token}` }
+    : {};
+}
 
 type TicketStatus = "open" | "in_progress" | "resolved";
 
@@ -90,7 +97,7 @@ export default function SupportPage() {
 
     try {
       const response = await fetch(`${API_URL}/api/my/tickets`, {
-        credentials: "include",
+        headers: getAuthHeaders(),
       });
 
       if (!response.ok) {
@@ -128,7 +135,9 @@ export default function SupportPage() {
     try {
       const response = await fetch(
         `${API_URL}/api/my/tickets/${ticketId}/replies`,
-        { credentials: "include" }
+        {
+          headers: getAuthHeaders(),
+        }
       );
 
       if (!response.ok) {
@@ -147,8 +156,19 @@ export default function SupportPage() {
   useEffect(() => {
     let active = true;
 
+    const token = sessionStorage.getItem("questmaster_token");
+
+    if (!token) {
+      setAuthenticated(false);
+      setIsAdmin(false);
+      setAuthLoading(false);
+      return;
+    }
+
     fetch(`${API_URL}/api/auth/me`, {
-      credentials: "include",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
     })
       .then((response) => {
         if (!response.ok) {
@@ -159,16 +179,21 @@ export default function SupportPage() {
       .then(async (data) => {
         if (!active) return;
 
-        const loggedIn = data.authenticated === true;
+        const loggedIn = data.authenticated === true && !!data.user;
 
         setAuthenticated(loggedIn);
-        setIsAdmin(
-          loggedIn && data.user?.isAdmin === true
-        );
+        setIsAdmin(loggedIn && data.user?.isAdmin === true);
 
         if (loggedIn) {
+          sessionStorage.setItem(
+            "questmaster_user",
+            JSON.stringify(data.user)
+          );
+
           const response = await fetch(`${API_URL}/api/my/tickets`, {
-            credentials: "include",
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
           });
 
           if (!response.ok) {
@@ -180,10 +205,15 @@ export default function SupportPage() {
           if (active) {
             setTickets(ticketData.tickets ?? ticketData);
           }
+        } else {
+          sessionStorage.removeItem("questmaster_token");
+          sessionStorage.removeItem("questmaster_user");
         }
       })
       .catch(() => {
         if (active) {
+          sessionStorage.removeItem("questmaster_token");
+          sessionStorage.removeItem("questmaster_user");
           setAuthenticated(false);
           setIsAdmin(false);
         }
@@ -217,11 +247,24 @@ export default function SupportPage() {
     setLoading(true);
 
     try {
-      const result = await api.post<{ message?: string }>("/api/tickets", {
-        subject: subject.trim(),
-        category,
-        message: message.trim(),
+      const response = await fetch(`${API_URL}/api/tickets`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
+        body: JSON.stringify({
+          subject: subject.trim(),
+          category,
+          message: message.trim(),
+        }),
       });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(result.message || "Ticket could not be submitted.");
+      }
 
       setSuccess(result.message || "Your ticket has been submitted.");
       setSubject("");
@@ -258,9 +301,9 @@ export default function SupportPage() {
         `${API_URL}/api/my/tickets/${selectedTicket.id}/replies`,
         {
           method: "POST",
-          credentials: "include",
           headers: {
             "Content-Type": "application/json",
+            ...getAuthHeaders(),
           },
           body: JSON.stringify({
             message: replyMessage.trim(),
