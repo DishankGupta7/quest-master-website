@@ -17,7 +17,7 @@ import { features } from "../data/features";
 import { Button, Card, SectionHeading } from "../components/UI";
 
 const BANNER =
-  "https://raw.githubusercontent.com/dishankgaming25-hue/quest-master-website/main/Assets/file_0000000031d88207b92b63d7545b93ee.png";
+  "https://raw.githubusercontent.com/dishankgupta7/quest-master-website/main/Assets/file_0000000031d88207b92b63d7545b93ee.png";
 
 const INVITE_LINK =
   "https://discord.com/oauth2/authorize?client_id=1533350942391537705&permissions=8&integration_type=0&scope=bot+applications.commands";
