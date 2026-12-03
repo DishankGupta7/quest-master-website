@@ -25,18 +25,47 @@ export default function Navbar() {
   useEffect(() => {
     let active = true;
 
+    const token = sessionStorage.getItem("questmaster_token");
+
+    if (!token) {
+      setAuthenticated(false);
+      setIsAdmin(false);
+      return;
+    }
+
     fetch(`${API_URL}/api/auth/me`, {
-      credentials: "include"
+      headers: {
+        Authorization: `Bearer ${token}`
+      }
     })
-      .then((response) => response.json())
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error("Login check failed");
+        }
+        return response.json();
+      })
       .then((data) => {
         if (!active) return;
 
-        setAuthenticated(data.authenticated === true);
-        setIsAdmin(data.user?.isAdmin === true);
+        if (data.authenticated === true && data.user) {
+          setAuthenticated(true);
+          setIsAdmin(data.user.isAdmin === true);
+          sessionStorage.setItem(
+            "questmaster_user",
+            JSON.stringify(data.user)
+          );
+        } else {
+          sessionStorage.removeItem("questmaster_token");
+          sessionStorage.removeItem("questmaster_user");
+          setAuthenticated(false);
+          setIsAdmin(false);
+        }
       })
       .catch(() => {
         if (!active) return;
+
+        sessionStorage.removeItem("questmaster_token");
+        sessionStorage.removeItem("questmaster_user");
         setAuthenticated(false);
         setIsAdmin(false);
       });
@@ -52,23 +81,26 @@ export default function Navbar() {
     setLoggingOut(true);
 
     try {
-      const response = await fetch(`${API_URL}/api/auth/logout`, {
+      const token = sessionStorage.getItem("questmaster_token");
+
+      await fetch(`${API_URL}/api/auth/logout`, {
         method: "POST",
+        headers: token
+          ? { Authorization: `Bearer ${token}` }
+          : {},
         credentials: "include"
       });
-
-      if (!response.ok) {
-        throw new Error("Logout failed");
-      }
+    } catch {
+      // Local logout will still continue.
+    } finally {
+      sessionStorage.removeItem("questmaster_token");
+      sessionStorage.removeItem("questmaster_user");
 
       setAuthenticated(false);
       setIsAdmin(false);
       setMenuOpen(false);
-      navigate("/");
-    } catch {
-      alert("Logout failed. Please try again.");
-    } finally {
       setLoggingOut(false);
+      navigate("/");
     }
   };
 
@@ -115,7 +147,14 @@ export default function Navbar() {
         <div className="hidden items-center gap-3 md:flex">
           {authenticated ? (
             <>
-              {!isAdmin && (
+              {isAdmin ? (
+                <Link
+                  to="/admin"
+                  className="rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold transition hover:bg-purple-500"
+                >
+                  Admin Panel
+                </Link>
+              ) : (
                 <Link
                   to="/dashboard"
                   className="rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-bold transition hover:bg-purple-500"
@@ -180,15 +219,13 @@ export default function Navbar() {
 
             {authenticated ? (
               <>
-                {!isAdmin && (
-                  <Link
-                    to="/dashboard"
-                    onClick={closeMenu}
-                    className="rounded-lg bg-purple-600 px-4 py-3 text-center font-bold"
-                  >
-                    Open Dashboard
-                  </Link>
-                )}
+                <Link
+                  to={isAdmin ? "/admin" : "/dashboard"}
+                  onClick={closeMenu}
+                  className="rounded-lg bg-purple-600 px-4 py-3 text-center font-bold"
+                >
+                  {isAdmin ? "Open Admin Panel" : "Open Dashboard"}
+                </Link>
 
                 <button
                   onClick={handleLogout}
