@@ -1,3 +1,4 @@
+
 import { useEffect, useState, type ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 
@@ -6,6 +7,10 @@ const API_URL =
   "https://quest-master-website.onrender.com";
 
 type AuthUser = {
+  id: string;
+  username: string;
+  globalName: string;
+  avatar: string | null;
   role: "user" | "admin";
   isAdmin: boolean;
 };
@@ -29,28 +34,66 @@ export default function AuthGuard({
   useEffect(() => {
     let active = true;
 
-    fetch(`${API_URL}/api/auth/me`, {
-      credentials: "include",
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Login check failed");
-        return response.json() as Promise<AuthResponse>;
-      })
-      .then((data) => {
+    async function checkAuthentication() {
+      const token = sessionStorage.getItem(
+        "questmaster_token"
+      );
+
+      if (!token) {
+        if (active) setStatus("denied");
+        return;
+      }
+
+      try {
+        const response = await fetch(
+          `${API_URL}/api/auth/me`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${token}`
+            }
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error("Login check failed");
+        }
+
+        const data =
+          (await response.json()) as AuthResponse;
+
         if (!active) return;
 
         const permitted =
           data.authenticated &&
           data.user &&
           (role === "admin"
-            ? data.user.isAdmin === true
-            : data.user.role === "user");
+            ? data.user.isAdmin === true &&
+              data.user.role === "admin"
+            : data.user.role === "user" &&
+              data.user.isAdmin === false);
 
-        setStatus(permitted ? "allowed" : "denied");
-      })
-      .catch(() => {
+        if (permitted) {
+          sessionStorage.setItem(
+            "questmaster_user",
+            JSON.stringify(data.user)
+          );
+
+          setStatus("allowed");
+        } else {
+          setStatus("denied");
+        }
+      } catch (error) {
+        console.error("Authentication check failed:", error);
+
+        sessionStorage.removeItem("questmaster_token");
+        sessionStorage.removeItem("questmaster_user");
+
         if (active) setStatus("denied");
-      });
+      }
+    }
+
+    checkAuthentication();
 
     return () => {
       active = false;
